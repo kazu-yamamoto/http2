@@ -474,10 +474,12 @@ readNGivingUp Config{..} n giveUp = case confReadNWith of
     Just readWith -> readWith n giveUp
     Nothing -> Right <$> confReadN n
 
--- | Sending GOAWAY, as a last word: it waits one second at most, since a
---   peer which does not read would hold the connection open for good.
---   Any failure but an asynchronous one is ignored, e.g. TLS refusing to
---   send after a failed send.
+-- | Sending GOAWAY, as a last word: with 'confSendAllWith', it waits one
+--   second at most, since a peer which does not read would hold the
+--   connection open for good.  'confSendAll' cannot be given up on: such
+--   a peer holds it until the thread is killed.  Any failure but an
+--   asynchronous one is ignored, e.g. TLS refusing to send after a failed
+--   send.
 sendGoaway :: Config -> ByteString -> IO ()
 sendGoaway conf frame = send `E.catch` ignore
   where
