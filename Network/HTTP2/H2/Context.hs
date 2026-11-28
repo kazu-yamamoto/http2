@@ -33,24 +33,49 @@ data Role = Client | Server deriving (Eq, Show)
 -- | Telling a connection's threads to stop, and seeing them out before
 --   returning to a caller which tears the connection down under them.
 --
--- The application's threads are killed, as user code is.  The cleanup
--- comes next: it closes the streams, which is how a thread blocked on a
--- request body is told the peer is gone.  The library's threads are then
--- told, and return by themselves; one which has not after 'stopTimeout' is
--- killed as the last resort.
+-- The cleanup comes first: it closes the streams, which is how the
+-- application's threads waiting on the connection are told it has ended
+-- ('waitEnded').  They are given 'appGrace' to return, and the ones still
+-- running user code after that are killed, as user code is.  An
+-- asynchronous exception kills them at once.  The library's threads are
+-- then told, and return by themselves; one which has not after
+-- 'stopTimeout' is killed as the last resort.
 --
 -- The waits are capped because an application which never stops would
--- otherwise keep this from ever returning.  The cleanup is followed by the
--- wait whatever it does.
+-- otherwise keep this from ever returning.
 stopAfterAndWait
     :: Context -> IO a -> (Maybe E.SomeException -> IO ()) -> IO a
 stopAfterAndWait Context{threadManager, appThreadManager} action cleanup =
     T.stopAfterWithGrace threadManager stopTimeout app $ \_ ->
         waitFor threadManager
   where
-    app = T.stopAfter appThreadManager action $ \res ->
-        cleanup res `E.finally` waitFor appThreadManager
+    app = T.stopAfterWithResult appThreadManager closing $ \r -> do
+        waitFor appThreadManager
+        either E.throwIO return r
+    closing = E.mask $ \restore -> do
+        r <- E.try $ restore action
+        cleanup $ either Just (const Nothing) r
+        case r of
+            Left e | isAsyncException e -> return ()
+            _ -> void $ T.waitUntilAllGoneFor appThreadManager appGrace
+        either E.throwIO return r
     waitFor mgr = void $ T.waitUntilAllGoneFor mgr stopTimeout
+
+-- | Throwing why the connection ended, once it has, rather than waiting:
+--   'closeAllStreams' closes the tables.
+waitEnded :: Context -> STM a
+waitEnded Context{oddStreamTable} = waitOddClosed oddStreamTable
+
+-- | Throwing why the connection ended if it has, and nothing otherwise.
+refuseIfEnded :: Context -> STM ()
+refuseIfEnded Context{oddStreamTable} = refuseIfOddClosed oddStreamTable
+
+-- | Succeeding once the connection has ended, for a wait ending quietly.
+endedSTM :: Context -> STM ()
+endedSTM ctx = waitEnded ctx `catchSTM` quiet
+  where
+    quiet :: E.SomeException -> STM ()
+    quiet _ = return ()
 
 -- | Forking one of the connection's own threads: of 'threadManager', so
 --   that it is stopped with a grace, but not counted as one of the
@@ -90,6 +115,11 @@ otherThreadsGone Context{..} = do
 --   Unwinding takes milliseconds; this is for one that does not stop.
 stopTimeout :: Int
 stopTimeout = 5000000
+
+-- | How long the application's threads are given to return once the
+--   connection has ended, before they are killed.
+appGrace :: Int
+appGrace = 1000000
 
 ----------------------------------------------------------------
 

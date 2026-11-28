@@ -76,8 +76,9 @@ run cconf conf client = runWith cconf conf client retry
 --   action is run wherever the connection waits, and once more for what it
 --   gave: it should go on succeeding once it has, as a deadline does.
 --
---   The client function is the caller's code, which the library cannot
---   tell to stop: given up on, it is killed with the connection.
+--   The client function is the caller's code: given up on, what it waits
+--   for on the connection fails, and it is killed if it has not returned
+--   a second later.
 --
 -- @since 5.5.0
 runGivingUp :: ClientConfig -> Config -> Client a -> STM g -> IO (Either g a)

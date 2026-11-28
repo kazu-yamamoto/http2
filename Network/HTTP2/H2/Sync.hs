@@ -119,18 +119,20 @@ enqueueOutputSIO ctx@Context{..} strm otyp = do
     let out = makeOutputIO ctx strm Nothing otyp
     enqueueOutput outputQ out
 
--- | Ending with 'Done' as well once the connection is abandoned or stopped.
+-- | Ending with 'Done' as well once the connection is abandoned, stopped
+--   or ended.
 syncWithSender' :: Context -> STM Sync -> LoopCheck -> IO ()
 syncWithSender' ctx@Context{..} pop lc = loop
   where
+    over = abandonedSTM ctx `orElse` endedSTM ctx
     loop = do
-        s <- atomically $ pop `orElse` (Done <$ abandonedSTM ctx)
+        s <- atomically $ pop `orElse` (Done <$ over)
         case s of
             Done -> return ()
             -- The stream has been reset for it.
             Failed e -> E.throwIO e
             Cont newout -> do
-                cont <- checkLoop watchdog (abandonedSTM ctx) lc
+                cont <- checkLoop watchdog over lc
                 when cont $ do
                     enqueueOutput outputQ newout
                     loop
