@@ -183,6 +183,7 @@ pushStream conf ctx@Context{..} pstrm reqvt pps0
     increment tvar = atomically $ modifyTVar' tvar (+ 1)
     -- Checking if all push are done.
     waiter lim tvar = atomically $ do
+        refuseIfEnded ctx
         n <- readTVar tvar
         check (n >= lim)
     push _ [] n = return (n :: Int)

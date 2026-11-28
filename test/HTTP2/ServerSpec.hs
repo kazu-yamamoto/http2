@@ -151,6 +151,13 @@ spec = do
                 openStreamAndDisconnect
                 timeout 2000000 (takeMVar doneVar) `shouldReturn` Just True
 
+        it "tells a handler reading the body that the connection ended before killing it" $ do
+            doneVar <- newEmptyMVar
+            withServer (runServerReadingHandler doneVar) $ do
+                threadDelay 10000
+                openStreamAndDisconnect
+                timeout 2000000 (takeMVar doneVar) `shouldReturn` Just True
+
         it "survives a padded HEADERS whose padding covers the priority fields" $
             withServer runServer $ do
                 threadDelay 10000
@@ -578,6 +585,16 @@ spec = do
                     threadDelay 100000
                 timeout 8000000 (takeMVar runIOReturned) `shouldReturn` Just ()
 
+        it "tells a runIO application reading that the connection ended" $ do
+            doneVar <- newEmptyMVar
+            withServer (runServerIOTold doneVar) $ do
+                threadDelay 10000
+                runTCPClient host port $ \s -> do
+                    sendAll s connectionPreface
+                    sendAll s $ encodeFrame (EncodeInfo defaultFlags 0 Nothing) $ SettingsFrame []
+                    threadDelay 100000
+                timeout 2000000 (takeMVar doneVar) `shouldReturn` Just True
+
         it "sends a runIO body waiting for its window before closing" $
             -- The rest of the body waits in a thread of the thread manager.
             -- The queues are empty meanwhile, but the application is not
@@ -968,6 +985,26 @@ runServerWaitingHandler doneVar set =
         -- Masked, or a kill landing just after the take loses what it took.
         E.mask_ $ takeMVarIgnoringKill told >>= putMVar doneVar
 
+-- | A server whose handler reads the request body itself, telling whether
+-- what ended the read was the connection's end rather than a kill.
+runServerReadingHandler :: MVar Bool -> ServerSettings -> IO ()
+runServerReadingHandler doneVar set =
+    runTCPServerWithSettings set (Just host) port runHTTP2Server
+  where
+    runHTTP2Server s =
+        E.bracket
+            (allocSimpleConfig s 32768)
+            freeSimpleConfig
+            (\conf -> run defaultServerConfig conf readingServer)
+    readingServer req _aux _sendResponse = do
+        let readAll = do
+                bs <- getRequestBodyChunk req
+                unless (B.null bs) readAll
+        r <- E.try readAll
+        case r of
+            Left e -> putMVar doneVar $ isNothing (E.fromException e :: Maybe KilledByThreadManager)
+            Right () -> putMVar doneVar False
+
 -- | Taking an 'MVar', ignoring the manager's kill as grapesy's handler does.
 takeMVarIgnoringKill :: MVar a -> IO a
 takeMVarIgnoringKill var =
@@ -1071,6 +1108,18 @@ runServerIOReading set = runTCPServerWithSettings set (Just host) port $ \s ->
             S.runIO defaultServerConfig conf $ \sio -> return $ forever $ S.sioReadRequest sio
         )
             `E.finally` putMVar runIOReturned ()
+
+-- | A runIO server whose application reads requests, telling whether what
+-- ended it was the connection's end rather than a kill.
+runServerIOTold :: MVar Bool -> ServerSettings -> IO ()
+runServerIOTold doneVar set = runTCPServerWithSettings set (Just host) port $ \s ->
+    E.bracket (allocSimpleConfig s 32768) freeSimpleConfig $ \conf ->
+        E.handle ignoreHTTP2Error $
+            S.runIO defaultServerConfig conf $ \sio -> return $ do
+                r <- E.try $ forever $ S.sioReadRequest sio
+                putMVar doneVar $ case r of
+                    Left e -> isNothing (E.fromException e :: Maybe KilledByThreadManager)
+                    Right () -> False
 
 -- | Filled when runIO of 'runServerIOReading' has returned.
 runIOReturned :: MVar ()

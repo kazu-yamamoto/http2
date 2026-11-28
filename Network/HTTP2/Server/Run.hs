@@ -195,7 +195,9 @@ runIOMaybe mGoAway sconf conf@Config{..} action = supervising mGoAway conf $ \wd
                 replicateM_ n $ appEnded wd
         ctx <- setup sconf conf wd lnch $ Just $ readTVar done
         let get = do
-                (strm, inpObj) <- atomically $ readTQueue inpQ
+                -- Throwing once the connection has ended: nothing can be
+                -- answered any more.
+                (strm, inpObj) <- atomically $ refuseIfEnded ctx >> readTQueue inpQ
                 let body = waitingForPeer wd $ inpObjBody inpObj
                 return (strm, Request inpObj{inpObjBody = body})
             finish = do

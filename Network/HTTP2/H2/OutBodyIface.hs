@@ -40,6 +40,8 @@ withOutBodyIface ctx@Context{outputQ} strm tbq unmask k = do
         -- Assumes 'checkNotTerminated'.
         checkNotClosed :: STM ()
         checkNotClosed = do
+            -- Nor is anything once the connection has ended.
+            refuseIfEnded ctx
             mClosed <- getIsClosed
             case mClosed of
                 Just code ->
@@ -109,7 +111,7 @@ withOutBodyIface ctx@Context{outputQ} strm tbq unmask k = do
         -- An abandoned connection's sender drains the queue no more, so a
         -- full one is given up on rather than waited for after the kill.
         finished :: Maybe SomeException -> IO ()
-        finished mErr = atomically $ (`orElse` abandonedSTM ctx) $ do
+        finished mErr = atomically $ (`orElse` (abandonedSTM ctx `orElse` endedSTM ctx)) $ do
             mTerminated <- readTVar terminated
             mClosed <- getIsClosed
             case (mClosed, mTerminated) of
