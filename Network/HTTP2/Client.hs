@@ -45,7 +45,7 @@
 module Network.HTTP2.Client (
     -- * Runner
     run,
-    runGivingUp,
+    runWith,
 
     -- * Client configuration
     ClientConfig,

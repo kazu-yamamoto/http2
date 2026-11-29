@@ -66,13 +66,6 @@ run = runMaybe Nothing
 runGracefully :: ServerConfig -> Config -> Server -> STM () -> IO ()
 runGracefully sconf conf server shutdown = runMaybe (Just shutdown) sconf conf server
 
--- | The old form of 'runGracefully'.
---
---   @since 5.4.13
-runWith :: STM () -> ServerConfig -> Config -> Server -> IO ()
-runWith shutdown sconf conf server = runGracefully sconf conf server shutdown
-{-# DEPRECATED runWith "Use runGracefully" #-}
-
 -- Nothing for 'run': no thread waits on an action which never fires.
 runMaybe :: Maybe (STM ()) -> ServerConfig -> Config -> Server -> IO ()
 runMaybe mGoAway sconf conf server = supervising mGoAway conf $ \wd -> do
@@ -135,18 +128,6 @@ runIOGracefully
     -> STM ()
     -> IO ()
 runIOGracefully sconf conf action shutdown = runIOMaybe (Just shutdown) sconf conf action
-
--- | The old form of 'runIOGracefully'.
---
---   @since 5.4.13
-runIOWith
-    :: STM ()
-    -> ServerConfig
-    -> Config
-    -> (ServerIO Stream -> IO (IO ()))
-    -> IO ()
-runIOWith shutdown sconf conf action = runIOGracefully sconf conf action shutdown
-{-# DEPRECATED runIOWith "Use runIOGracefully" #-}
 
 runIOMaybe
     :: Maybe (STM ())

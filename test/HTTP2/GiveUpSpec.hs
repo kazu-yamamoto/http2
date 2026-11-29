@@ -84,7 +84,7 @@ spec = describe "give-up" $ do
             -- The client returns while the sender is stuck in a write.
             r <- timeout 4000000 $ runTCPClient host port $ \s ->
                 E.bracket (C.allocSimpleConfig s 4096) C.freeSimpleConfig $ \conf ->
-                    C.runGivingUp
+                    C.runWith
                         C.defaultClientConfig
                         conf
                         ( \sendRequest _aux -> do

@@ -30,7 +30,6 @@ module Network.HTTP2.Server (
     -- * Runner
     run,
     runGracefully,
-    runWith,
 
     -- * Server configuration
     ServerConfig,
@@ -87,5 +86,4 @@ import Network.HTTP2.Server.Run (
     defaultServerConfig,
     run,
     runGracefully,
-    runWith,
  )
