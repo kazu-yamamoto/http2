@@ -480,8 +480,8 @@ readNGivingUp Config{..} n giveUp = case confReadNWith of
 --   a peer holds it until the thread is killed.  Any failure but an
 --   asynchronous one is ignored, e.g. TLS refusing to send after a failed
 --   send.
-sendGoaway :: Config -> ByteString -> IO ()
-sendGoaway conf frame = send `E.catch` ignore
+sendGoawayFrame :: Config -> ByteString -> IO ()
+sendGoawayFrame conf frame = send `E.catch` ignore
   where
     send = case confSendAllWith conf of
         Nothing -> confSendAll conf frame

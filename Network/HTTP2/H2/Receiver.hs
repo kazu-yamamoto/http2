@@ -10,7 +10,7 @@ module Network.HTTP2.H2.Receiver (
     closureClient,
     closureServer,
     endServer,
-    goawayWith,
+    sendGoaway,
     sendPing,
 ) where
 
@@ -739,10 +739,10 @@ stream
                     ProtocolError
                     streamId
                     "actual body length is not the same as content-length"
-        -- The end goes in with the half-close: see 'halfClosedRemoteWith'.
+        -- The end goes in with the half-close: see 'halfClosedRemoteAtomically'.
         let deliver
                 | endOfStream =
-                    halfClosedRemoteWith ctx strm . (<* writeTQueue q (Right (mempty, True)))
+                    halfClosedRemoteAtomically ctx strm . (<* writeTQueue q (Right (mempty, True)))
                 | otherwise = atomically
         -- Empty Frame Flooding - CVE-2019-9518
         if body == ""
@@ -923,8 +923,8 @@ readSource (Source q inform refEOF giveUp) = do
 
 closureClient :: Config -> Context -> Either E.SomeException a -> IO a
 closureClient conf ctx (Right x) = do
-    frame <- goaway ctx NoError "no error"
-    sendGoaway conf frame
+    frame <- makeGoaway ctx NoError "no error"
+    sendGoawayFrame conf frame
     return x
 closureClient conf ctx (Left se) = closureServer conf ctx se
 
@@ -939,7 +939,7 @@ endServer conf ctx se = do
         Just ConnectionIsTimeout -> isIdling $ watchdog ctx
         _ -> return False
     if normal
-        then goaway ctx NoError "no error" >>= sendGoaway conf
+        then sendGoaway conf ctx NoError "no error"
         else closureServer conf ctx se
 
 closureServer :: Config -> Context -> E.SomeException -> IO a
@@ -947,33 +947,33 @@ closureServer conf ctx se
     -- Arrived here, in the thread it was thrown for.
     | Just (LastResort e) <- E.fromException se = closureServer conf ctx $ E.toException e
     | isAsyncException se = do
-        frame <- goaway ctx NoError "maybe timeout by manager"
-        sendGoaway conf frame
+        frame <- makeGoaway ctx NoError "maybe timeout by manager"
+        sendGoawayFrame conf frame
         E.throwIO se
     | Just ConnectionIsClosed <- E.fromException se = do
-        frame <- goaway ctx NoError "no error"
-        sendGoaway conf frame
+        frame <- makeGoaway ctx NoError "no error"
+        sendGoawayFrame conf frame
         E.throwIO ConnectionIsClosed
     | Just ConnectionIsTimeout <- E.fromException se = do
-        frame <- goaway ctx NoError "timeout"
-        sendGoaway conf frame
+        frame <- makeGoaway ctx NoError "timeout"
+        sendGoawayFrame conf frame
         E.throwIO ConnectionIsTimeout
     | Just e@(ConnectionErrorIsReceived _err _sid msg) <- E.fromException se = do
-        frame <- goaway ctx NoError $ Short.fromShort msg
-        sendGoaway conf frame
+        frame <- makeGoaway ctx NoError $ Short.fromShort msg
+        sendGoawayFrame conf frame
         E.throwIO e
     | Just e@(ConnectionErrorIsSent err _sid msg) <- E.fromException se = do
-        frame <- goaway ctx err $ Short.fromShort msg
-        sendGoaway conf frame
+        frame <- makeGoaway ctx err $ Short.fromShort msg
+        sendGoawayFrame conf frame
         E.throwIO e
     | Just e@(StreamErrorIsSent err _sid msg) <- E.fromException se = do
         let frame = resetFrame err _sid
-        frame' <- goaway ctx err $ Short.fromShort msg
-        sendGoaway conf (frame <> frame')
+        frame' <- makeGoaway ctx err $ Short.fromShort msg
+        sendGoawayFrame conf (frame <> frame')
         E.throwIO e
     | Just e@(StreamErrorIsReceived err _sid) <- E.fromException se = do
-        frame <- goaway ctx err "treat a stream error as a connection error"
-        sendGoaway conf frame
+        frame <- makeGoaway ctx err "treat a stream error as a connection error"
+        sendGoawayFrame conf frame
         E.throwIO e
     | Just (_ :: HTTP2Error) <- E.fromException se = E.throwIO se
     -- Nothing can be sent once the peer has reset the connection.
@@ -991,11 +991,11 @@ isReset ioe =
         || ioe_errno ioe `elem` [Just 10053, Just 10054]
 
 -- | Sending GOAWAY with the peer's last stream, as a last word.
-goawayWith :: Config -> Context -> ErrorCode -> ByteString -> IO ()
-goawayWith conf ctx err msg = goaway ctx err msg >>= sendGoaway conf
+sendGoaway :: Config -> Context -> ErrorCode -> ByteString -> IO ()
+sendGoaway conf ctx err msg = makeGoaway ctx err msg >>= sendGoawayFrame conf
 
-goaway :: Context -> ErrorCode -> ByteString -> IO ByteString
-goaway ctx err msg = do
+makeGoaway :: Context -> ErrorCode -> ByteString -> IO ByteString
+makeGoaway ctx err msg = do
     sid <- getPeerLastStreamId ctx
     return $ goawayFrame sid err msg
 
@@ -1036,7 +1036,7 @@ onTrailers ctx strm streamId blk q mcl bodyLength tlr = do
                 streamId
                 "actual body length is not the same as content-length"
     writeIORef tlr (Just tbl)
-    halfClosedRemoteWith ctx strm $ writeTQueue q $ Right (mempty, True)
+    halfClosedRemoteAtomically ctx strm $ writeTQueue q $ Right (mempty, True)
     return HalfClosedRemote
 
 -- | Start accumulating a header block that does not fit in a single frame
