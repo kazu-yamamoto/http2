@@ -25,6 +25,8 @@ data Options = Options
     , optNumOfReqs :: Int
     , optMonitor :: Bool
     , optInteractive :: Bool
+    , optTimeout :: Int
+    , optIdleTimeout :: Int
     }
     deriving (Show)
 
@@ -34,10 +36,7 @@ client Options{..} paths sendRequest _aux = do
     let cli
             | optPerformance /= 0 = clientPF optPerformance sendRequest
             | otherwise = clientNReqs optNumOfReqs sendRequest
-    ex <- E.try $ mapConcurrently_ cli paths
-    case ex of
-        Right () -> return ()
-        Left e -> print (e :: HTTP2Error)
+    mapConcurrently_ cli paths
 
 clientNReqs :: Int -> SendRequest -> Path -> IO ()
 clientNReqs n0 sendRequest path = do
@@ -105,7 +104,8 @@ console _opt paths cli aux = do
             "q" -> putStrLn "bye"
             "g" -> do
                 mapM_ (\p -> putStrLn $ "GET " ++ C8.unpack p) paths
-                cli
+                -- A failed request is told of; the console goes on.
+                cli `E.catch` \e -> print (e :: HTTP2Error)
                 loop
             "p" -> do
                 putStrLn "Ping"
