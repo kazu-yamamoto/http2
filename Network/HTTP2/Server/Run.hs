@@ -62,7 +62,7 @@ run = runMaybe Nothing
 --   'STM' action fires: GOAWAY(NO_ERROR) at once, streams above it
 --   refused, and the connection closed when those below it are done.
 --
---   @since 5.4.15
+--   @since 5.5.0
 runGracefully :: ServerConfig -> Config -> Server -> STM () -> IO ()
 runGracefully sconf conf server shutdown = runMaybe (Just shutdown) sconf conf server
 
@@ -127,7 +127,7 @@ runIO = runIOMaybe Nothing
 -- | Like 'runIO', but the connection shuts down gracefully once the
 --   'STM' action fires, as with 'runGracefully'.
 --
---   @since 5.4.15
+--   @since 5.5.0
 runIOGracefully
     :: ServerConfig
     -> Config
