@@ -99,7 +99,7 @@ run' cliconf host port f giveUp = runTCPClient host port $ \s ->
     E.bracket
         (allocSimpleConfig' s 4096 10000000)
         freeSimpleConfig
-        (\conf -> runGivingUp cliconf conf f giveUp)
+        (\conf -> runWith cliconf conf f giveUp)
 
 client' :: Options -> [Path] -> Client ()
 client' opts paths sendRequest _aux

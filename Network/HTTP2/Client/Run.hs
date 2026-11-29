@@ -68,7 +68,7 @@ defaultClientConfig =
 
 -- | Running HTTP/2 client.
 run :: ClientConfig -> Config -> Client a -> IO a
-run cconf conf client = runWith cconf conf client retry
+run cconf conf client = runClientWith cconf conf client retry
 
 -- | 'run', giving up once the 'STM' action succeeds: the connection is
 --   closed with a GOAWAY of NO_ERROR, and what the action gave is returned
@@ -81,9 +81,9 @@ run cconf conf client = runWith cconf conf client retry
 --   a second later.
 --
 -- @since 5.5.0
-runGivingUp :: ClientConfig -> Config -> Client a -> STM g -> IO (Either g a)
-runGivingUp cconf conf client giveUp = do
-    r <- E.try $ runWith cconf conf client $ void giveUp
+runWith :: ClientConfig -> Config -> Client a -> STM g -> IO (Either g a)
+runWith cconf conf client giveUp = do
+    r <- E.try $ runClientWith cconf conf client $ void giveUp
     case r of
         Right x -> return $ Right x
         -- Whatever the connection ended with, it was given up on.  Not
@@ -94,8 +94,8 @@ runGivingUp cconf conf client giveUp = do
                 mg <- atomically $ (Just <$> giveUp) `orElse` return Nothing
                 maybe (E.throwIO e) (return . Left) mg
 
-runWith :: ClientConfig -> Config -> Client a -> STM () -> IO a
-runWith cconf@ClientConfig{..} conf client giveUp = do
+runClientWith :: ClientConfig -> Config -> Client a -> STM () -> IO a
+runClientWith cconf@ClientConfig{..} conf client giveUp = do
     ctx <- setup cconf conf
     runH2 giveUp conf ctx $ runClient ctx
   where

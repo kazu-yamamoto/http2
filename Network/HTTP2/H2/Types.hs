@@ -321,7 +321,7 @@ fromHE :: HE.HTTPErrorCode -> ErrorCode
 fromHE = toErrorCode . fromIntegral . HE.errorValue
 
 -- | What a client connection throws inside once it gives up
---   ('Network.HTTP2.Client.runGivingUp' returns 'Left').
+--   ('Network.HTTP2.Client.runWith' returns 'Left').
 givenUpConnection :: HTTP2Error
 givenUpConnection = ConnectionErrorIsSent NoError 0 "given up"
 

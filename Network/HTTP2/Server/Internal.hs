@@ -10,7 +10,6 @@ module Network.HTTP2.Server.Internal (
     ServerIO (..),
     runIO,
     runIOGracefully,
-    runIOWith,
 ) where
 
 import Network.HTTP.Semantics.Server

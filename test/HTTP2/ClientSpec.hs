@@ -128,13 +128,13 @@ spec = do
                     r <- sendRequestWith sendRequest req readTwice giveUp
                     r `shouldBe` Left ()
 
-        it "gives up a connection with runGivingUp" $
+        it "gives up a connection with runWith" $
             withServer (runServer givingUpServer) $ do
                 threadDelay 10000
                 giveUp <- deadline 200000
                 r <- timeout 3000000 $ runTCPClient host port $ \s ->
                     E.bracket (allocSimpleConfig s 4096) freeSimpleConfig $ \conf ->
-                        runGivingUp
+                        runWith
                             defaultClientConfig
                             conf
                             ( \sendRequest _aux ->
