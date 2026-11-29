@@ -325,7 +325,7 @@ runH2 sconf conf ctx mGoAway mIO = do
                 -- alone.
                 Left err -> do
                     abandonConnection ctx as
-                    goawayWith conf ctx InternalError "application failed"
+                    sendGoaway conf ctx InternalError "application failed"
                     E.throwIO err
             e <- case r of
                 -- The receiver is done; the sender finishes once it
@@ -358,6 +358,6 @@ maxStreamId = 2147483647
 
 -- connClose must not be called here since Run:fork calls it
 goaway :: Config -> ErrorCode -> ByteString -> IO ()
-goaway conf etype debugmsg = sendGoaway conf bytestream
+goaway conf etype debugmsg = sendGoawayFrame conf bytestream
   where
     bytestream = goawayFrame 0 etype debugmsg
