@@ -11,4 +11,4 @@ source-repository-package
 source-repository-package
   type: git
   location: https://github.com/kazu-yamamoto/network-run.git
-  tag: ac412b516c80f4da68c9f04f2e82506d0691d04e
+  tag: 9e28f1efea3a80677238ced96fdfb73d68ef73a4

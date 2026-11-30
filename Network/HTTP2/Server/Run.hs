@@ -33,7 +33,7 @@ data ServerConfig = ServerConfig
     --   'runIOGracefully' may make no progress, in microseconds, when
     --   'confTimeout' is zero or less.  Zero or less means for ever.
     --
-    --   @since 5.4.14
+    --   @since 5.5.0
     }
     deriving (Eq, Show)
 

@@ -435,6 +435,8 @@ data Config = Config
     --   until it returns, and is not limited in time. A stream waits for
     --   its request body while the application reads it, and for the peer
     --   while a window the peer has shut holds its response back.
+    --
+    --   @since 5.5.0
     }
 
 {-# DEPRECATED confTimeoutManager "No effect anymore. Use confTimeout" #-}

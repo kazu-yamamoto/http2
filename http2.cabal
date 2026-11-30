@@ -1,6 +1,6 @@
 cabal-version:      2.0
 name:               http2
-version:            5.4.14
+version:            5.5.0
 license:            BSD3
 license-file:       LICENSE
 maintainer:         Kazu Yamamoto <kazu@iij.ad.jp>
@@ -327,7 +327,7 @@ test-suite spec
         http2,
         network,
         network-byte-order,
-        network-run >= 0.7 && <0.9,
+        network-run >=0.9 && <0.10,
         random,
         stm,
         time-manager >=0.5 && <0.6,
@@ -352,7 +352,7 @@ test-suite spec2
         http-types,
         http2,
         network,
-        network-run >= 0.7 && <0.9,
+        network-run >=0.9 && <0.10,
         typed-process
 
     if flag(h2spec)
