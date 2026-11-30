@@ -358,7 +358,7 @@ checkSettingsValue _ = Nothing
 
 ----------------------------------------------------------------
 
--- | HTTP/2 configuration.
+-- | HTTP/2 configuration.  Durations here are in microseconds.
 data Config = Config
     { confWriteBuffer :: Buffer
     -- ^ This is used only by frameSender.

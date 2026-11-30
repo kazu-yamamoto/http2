@@ -20,7 +20,7 @@ import Network.HTTP2.Frame
 import Network.HTTP2.H2
 import Network.HTTP2.Server.Worker
 
--- | Server configuration
+-- | Server configuration.  Durations here are in microseconds.
 data ServerConfig = ServerConfig
     { numberOfWorkers :: Int
     -- ^ Deprecated field.
