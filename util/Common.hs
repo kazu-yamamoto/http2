@@ -4,11 +4,15 @@ module Common (
     parseOpts,
     exitUsage,
     secondsToMicro,
+    reportingIOErrors,
 ) where
 
+import qualified Control.Exception as E
 import Control.Monad (foldM)
 import System.Console.GetOpt
+import System.Environment (getProgName)
 import System.Exit
+import System.IO
 import Text.Read (readMaybe)
 
 -- | An option, which may refuse its argument.
@@ -38,3 +42,11 @@ secondsToMicro :: Int -> Int
 secondsToMicro s
     | s >= maxBound `div` 1000000 = maxBound
     | otherwise = s * 1000000
+
+-- | Reporting an 'E.IOException' (a refused connection, a port in use)
+--   in one line, without a backtrace, and exiting with 1.
+reportingIOErrors :: IO a -> IO a
+reportingIOErrors = E.handle $ \e -> do
+    name <- getProgName
+    hPutStrLn stderr $ name ++ ": " ++ show (e :: E.IOException)
+    exitWith $ ExitFailure 1
