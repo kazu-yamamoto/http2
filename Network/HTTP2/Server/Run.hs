@@ -288,7 +288,7 @@ runH2 sconf conf ctx mGoAway mIO = do
             -- The application is user code: killed when the connection
             -- ends, and its failure ends the connection.
             mApp <-
-                forM mIO $ T.forkManagedWithResult (appThreadManager ctx) "H2 runIO application"
+                forM mIO $ T.forkManagedResult (appThreadManager ctx) "H2 runIO application"
             ar <- forkCore ctx "H2 receiver" runReceiver
             forM_ mGoAway $ \goAway ->
                 forkCore ctx "H2 going away" $ sendGoAway goAway ar
