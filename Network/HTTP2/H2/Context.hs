@@ -46,7 +46,7 @@ data Role = Client | Server deriving (Eq, Show)
 stopAfterAndWait
     :: Context -> IO a -> (Maybe E.SomeException -> IO ()) -> IO a
 stopAfterAndWait Context{threadManager, appThreadManager} action cleanup =
-    T.stopAfterWithGrace threadManager stopTimeout app $ \_ ->
+    T.stopGracefullyAfter threadManager stopTimeout app $ \_ ->
         waitFor threadManager
   where
     app = T.stopAfterWithResult appThreadManager closing $ \r -> do
@@ -84,7 +84,7 @@ forkCore :: Context -> String -> IO a -> IO (T.Managed a)
 forkCore Context{..} label io =
     -- Counted from inside, so that a thread the stopped manager never
     -- runs is not counted for ever.
-    T.forkManagedWithResult threadManager label $
+    T.forkManagedResult threadManager label $
         E.bracket_
             (atomically $ modifyTVar' coreThreads (+ 1))
             (atomically $ modifyTVar' coreThreads (subtract 1))

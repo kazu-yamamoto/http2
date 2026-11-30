@@ -249,7 +249,7 @@ runH2 giveUp conf ctx runClient = do
         -- client is the user's, killed when the connection ends.  They were
         -- async's, which no manager saw, and killed at once on leaving.
         ar <- forkCore ctx "H2 receiver" runReceiver
-        ac <- T.forkManagedWithResult (appThreadManager ctx) "H2 client" runClient
+        ac <- T.forkManagedResult (appThreadManager ctx) "H2 client" runClient
         er <- T.waitEitherManaged ar ac
         case er of
             -- Stopped rather than killed, so that what it was reading
