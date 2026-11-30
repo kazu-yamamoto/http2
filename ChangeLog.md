@@ -1,5 +1,78 @@
 # ChangeLog for http2
 
+## 5.5.0
+
+Breaking: the server's `runWith` and `runIOWith` are removed; use
+`runGracefully` and `runIOGracefully`, which take the `STM` action last.
+The client's `runWith` gives up when its `STM` action fires.  Each
+connection is supervised by one watchdog, set by `confTimeout`.
+Requires http-semantics 0.5, network-control 0.2 and time-manager 0.5.3.
+
+* Supervise each connection with one watchdog instead of per-stream timers
+  [#213](https://github.com/kazu-yamamoto/http2/pull/213)
+* Follow network-control 0.2, whose flow amounts are Int64
+  [#242](https://github.com/kazu-yamamoto/http2/pull/242)
+* Let the library's threads return when the connection is done
+  [#243](https://github.com/kazu-yamamoto/http2/pull/243)
+* Let a client give up on a request or the connection
+  [#244](https://github.com/kazu-yamamoto/http2/pull/244)
+* Follow http-semantics 0.5: its errors, and giving up with a result
+  [#245](https://github.com/kazu-yamamoto/http2/pull/245)
+* Ask a quiet peer for a sign of life, and end an unused connection normally
+  [#246](https://github.com/kazu-yamamoto/http2/pull/246)
+* Let confReadNWith and confSendAllWith take the STM action last
+  [#247](https://github.com/kazu-yamamoto/http2/pull/247)
+* Use WinIO on Windows for what opens sockets, as network 4 needs
+  [#248](https://github.com/kazu-yamamoto/http2/pull/248)
+* Use WinIO on Windows only with a GHC network 4 supports
+  [#249](https://github.com/kazu-yamamoto/http2/pull/249)
+* Throw RequestIsUnprocessed for a request the peer's GOAWAY leaves unprocessed
+  [#250](https://github.com/kazu-yamamoto/http2/pull/250)
+* Quiet the threads of a stream ending on what the peer did
+  [#251](https://github.com/kazu-yamamoto/http2/pull/251)
+* Tell the waiter of an output that failed, and end the connection on a failed write
+  [#252](https://github.com/kazu-yamamoto/http2/pull/252)
+* Mask a client request until the cleanup of its stream is in place
+  [#253](https://github.com/kazu-yamamoto/http2/pull/253)
+* Run the receiver, the sender and the rest under thread managers, not async, and stop them before the last GOAWAY
+  [#254](https://github.com/kazu-yamamoto/http2/pull/254)
+* Give up waiting for the preface once the server goes away
+  [#255](https://github.com/kazu-yamamoto/http2/pull/255)
+* Ignore any synchronous failure of the last GOAWAY
+  [#256](https://github.com/kazu-yamamoto/http2/pull/256)
+* Keep asynchronous exceptions to the threads they are thrown to
+  [#257](https://github.com/kazu-yamamoto/http2/pull/257)
+* Close gracefully in the server example and h2c-server
+  [#258](https://github.com/kazu-yamamoto/http2/pull/258)
+* Give up on a client's last writes
+  [#259](https://github.com/kazu-yamamoto/http2/pull/259)
+* Arm the last resort only when it is needed, and end an unfinished body with an error
+  [#260](https://github.com/kazu-yamamoto/http2/pull/260)
+* Drop a response whose request was given up while its headers were decoded
+  [#261](https://github.com/kazu-yamamoto/http2/pull/261)
+* Use unsafeBufferIO and http-semantics 0.5
+  [#262](https://github.com/kazu-yamamoto/http2/pull/262)
+* Fail a request made or waiting after the connection has ended
+  [#263](https://github.com/kazu-yamamoto/http2/pull/263)
+* Give up on a draining connection which makes no progress
+  [#264](https://github.com/kazu-yamamoto/http2/pull/264)
+* Fix the flaky stalled-body test in WatchdogSpec
+  [#265](https://github.com/kazu-yamamoto/http2/pull/265)
+* util: stop h2c-server and h2c-client by event polling
+  [#266](https://github.com/kazu-yamamoto/http2/pull/266)
+* Add runGracefully and runIOGracefully
+  [#267](https://github.com/kazu-yamamoto/http2/pull/267)
+* Give the application's threads a second to end once the connection has ended
+  [#268](https://github.com/kazu-yamamoto/http2/pull/268)
+* Rename internal goaway and half-close helpers
+  [#269](https://github.com/kazu-yamamoto/http2/pull/269)
+* Client runWith, and remove the server's deprecated runWith/runIOWith
+  [#270](https://github.com/kazu-yamamoto/http2/pull/270)
+* util: signals, exit codes and options as the other packages' util take them
+  [#271](https://github.com/kazu-yamamoto/http2/pull/271)
+* Bump the version to 5.5.0, fix @since and require network-run 0.9
+  [#272](https://github.com/kazu-yamamoto/http2/pull/272)
+
 ## 5.4.14
 
 * Validate CONNECT requests like the others.
