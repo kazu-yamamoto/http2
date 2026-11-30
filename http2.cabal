@@ -130,7 +130,7 @@ executable h2c-client
     main-is:            h2c-client.hs
     hs-source-dirs:     util
     default-language:   Haskell2010
-    other-modules:      Client Monitor Signal
+    other-modules:      Client Common Monitor Signal
     default-extensions: Strict StrictData
     ghc-options:        -Wall -threaded -rtsopts
     build-depends:
@@ -158,7 +158,7 @@ executable h2c-client
 executable h2c-server
     main-is:            h2c-server.hs
     hs-source-dirs:     util
-    other-modules:      Server Monitor Signal
+    other-modules:      Common Server Monitor Signal
     default-language:   Haskell2010
     default-extensions: Strict StrictData
     ghc-options:        -Wall -threaded

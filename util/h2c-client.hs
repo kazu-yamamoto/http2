@@ -1,3 +1,4 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
 
@@ -8,14 +9,16 @@ import Control.Concurrent.STM
 import qualified Control.Exception as E
 import Control.Monad
 import qualified Data.ByteString.Char8 as C8
+import qualified Data.List.NonEmpty as NE
 import Network.HTTP2.Client
-import Network.Run.TCP (runTCPClient)
+import Network.Run.TCP (openClientSocketWith, resolve)
 import Network.Socket
 import System.Console.GetOpt
 import System.Environment
 import System.Exit
 
 import Client
+import Common
 import Monitor
 import Signal
 
@@ -26,46 +29,52 @@ defaultOptions =
         , optNumOfReqs = 1
         , optMonitor = False
         , optInteractive = False
+        , optTimeout = 30
+        , optIdleTimeout = 30
         }
 
 usage :: String
 usage = "Usage: h2c-client [OPTION] addr port [path]"
 
-options :: [OptDescr (Options -> Options)]
+options :: [OptDescr (Opt Options)]
 options =
     [ Option
         ['t']
         ["performance"]
-        (ReqArg (\n o -> o{optPerformance = read n}) "<size>")
+        (ReqArg (numArg "size" $ \n o -> o{optPerformance = n}) "<size>")
         "measure performance"
     , Option
         ['n']
         ["number-of-requests"]
-        (ReqArg (\n o -> o{optNumOfReqs = read n}) "<n>")
+        (ReqArg (numArg "number of requests" $ \n o -> o{optNumOfReqs = n}) "<n>")
         "specify the number of requests"
     , Option
         ['m']
         ["monitor"]
-        (NoArg (\opts -> opts{optMonitor = True}))
+        (NoArg (\o -> Right o{optMonitor = True}))
         "run thread monitor"
     , Option
         ['i']
         ["interactive"]
-        (NoArg (\o -> o{optInteractive = True}))
+        (NoArg (\o -> Right o{optInteractive = True}))
         "enter interactive mode"
+    , Option
+        ['T']
+        ["timeout"]
+        (ReqArg (numArg "timeout" $ \n o -> o{optTimeout = n}) "<sec>")
+        "give up a connection after this (0: never, default: 30; not with -i)"
+    , Option
+        ['I']
+        ["idle-timeout"]
+        (ReqArg (numArg "idle timeout" $ \n o -> o{optIdleTimeout = n}) "<sec>")
+        "give up a connection idle for this (0: never, default: 30)"
     ]
 
 showUsageAndExit :: String -> IO a
-showUsageAndExit msg = do
-    putStrLn msg
-    putStrLn $ usageInfo usage options
-    exitFailure
+showUsageAndExit = exitUsage usage options
 
 clientOpts :: [String] -> IO (Options, [String])
-clientOpts argv =
-    case getOpt Permute options argv of
-        (o, n, []) -> return (foldl (flip id) defaultOptions o, n)
-        (_, _, errs) -> showUsageAndExit $ concat errs
+clientOpts = parseOpts usage options defaultOptions
 
 main :: IO ()
 main = do
@@ -73,33 +82,58 @@ main = do
     args <- getArgs
     (opts, ips) <- clientOpts args
     (host, port, paths) <- case ips of
-        [] -> showUsageAndExit usage
-        _ : [] -> showUsageAndExit usage
+        [] -> showUsageAndExit ""
+        _ : [] -> showUsageAndExit ""
         h : p : [] -> return (h, p, ["/"])
         h : p : ps -> return (h, p, C8.pack <$> ps)
     when (optMonitor opts) $ void $ forkIO $ monitor $ threadDelay 1000000
     let cliconf = defaultClientConfig{authority = host}
-    -- On Ctrl-C, the connection is closed with GOAWAY.
+    -- On the first Ctrl-C, the connection is closed with GOAWAY.
     interrupted <- newTVarIO False
     onInterrupt $ atomically $ writeTVar interrupted True
-    r <-
-        run' cliconf host port (client' opts paths) $ readTVar interrupted >>= check
+    giveUp <- givingUp opts interrupted
+    r <- run' cliconf host port (secondsToMicro $ optIdleTimeout opts) (client' opts paths) giveUp
     case r of
-        Left () -> putStrLn "interrupted" >> exitFailure
         Right () -> return ()
+        Left why -> do
+            putStrLn $ "Given up: " ++ show why
+            exitWith $ ExitFailure $ case why of
+                TimedOut -> 124
+                Interrupted -> 130
 
+-- | Why a connection was given up on.
+data GivenUp = TimedOut | Interrupted deriving (Show)
+
+-- | What a connection gives up on: its deadline, unless it is interactive
+--   or has none, and an interrupt.
+givingUp :: Options -> TVar Bool -> IO (STM GivenUp)
+givingUp opts interrupted = do
+    deadline <-
+        if optInteractive opts || optTimeout opts <= 0
+            then return retry
+            else do
+                expired <- registerDelay $ secondsToMicro $ optTimeout opts
+                return $ TimedOut <$ (readTVar expired >>= check)
+    return $ deadline `orElse` (Interrupted <$ (readTVar interrupted >>= check))
+
+-- | Connecting and running the client, both given up on with the 'STM'.
 run'
     :: ClientConfig
     -> HostName
     -> ServiceName
+    -> Int
     -> Client a
-    -> STM ()
-    -> IO (Either () a)
-run' cliconf host port f giveUp = runTCPClient host port $ \s ->
-    E.bracket
-        (allocSimpleConfig' s 4096 10000000)
-        freeSimpleConfig
-        (\conf -> runWith cliconf conf f giveUp)
+    -> STM g
+    -> IO (Either g a)
+run' cliconf host port idle f giveUp = do
+    addr <- resolve Stream (Just host) port [AI_ADDRCONFIG] NE.head
+    E.bracket (openClientSocketWith [] addr giveUp) (either (const $ return ()) close) $ \case
+        Left g -> return $ Left g
+        Right s ->
+            E.bracket
+                (allocSimpleConfig' s 4096 idle)
+                freeSimpleConfig
+                (\conf -> runWith cliconf conf f giveUp)
 
 client' :: Options -> [Path] -> Client ()
 client' opts paths sendRequest _aux
