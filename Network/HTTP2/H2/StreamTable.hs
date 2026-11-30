@@ -90,7 +90,11 @@ insertOdd' var k v = atomically $ do
 
 -- | Throwing why the connection ended, once it has; nothing otherwise.
 refuseIfOddClosed :: TVar OddStreamTable -> STM ()
-refuseIfOddClosed var = readTVar var >>= mapM_ throwSTM . oddClosed
+refuseIfOddClosed var = do
+    st <- readTVar var
+    case oddClosed st of
+        Nothing -> return ()
+        Just e -> throwSTM e
 
 -- | Waiting until the connection has ended, and throwing why.
 waitOddClosed :: TVar OddStreamTable -> STM a
