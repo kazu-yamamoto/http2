@@ -62,7 +62,7 @@ usage :: String
 usage = "Usage: h2c-server [OPTION] <addr> <port>"
 
 main :: IO ()
-main = do
+main = reportingIOErrors $ do
     labelMe "h2c-server main"
     args <- getArgs
     (opts, ips) <- serverOpts args

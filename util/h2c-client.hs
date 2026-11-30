@@ -77,7 +77,7 @@ clientOpts :: [String] -> IO (Options, [String])
 clientOpts = parseOpts usage options defaultOptions
 
 main :: IO ()
-main = do
+main = reportingIOErrors $ do
     labelMe "h2c-client main"
     args <- getArgs
     (opts, ips) <- clientOpts args
@@ -96,13 +96,16 @@ main = do
     case r of
         Right () -> return ()
         Left why -> do
-            putStrLn $ "Given up: " ++ show why
-            exitWith $ ExitFailure $ case why of
-                TimedOut -> 124
-                Interrupted -> 130
+            case why of
+                TimedOut -> do
+                    putStrLn "Gave up: timeout"
+                    exitWith $ ExitFailure 124
+                Interrupted -> do
+                    putStrLn "Gave up: interrupted"
+                    exitWith $ ExitFailure 130
 
 -- | Why a connection was given up on.
-data GivenUp = TimedOut | Interrupted deriving (Show)
+data GivenUp = TimedOut | Interrupted 
 
 -- | What a connection gives up on: its deadline, unless it is interactive
 --   or has none, and an interrupt.
