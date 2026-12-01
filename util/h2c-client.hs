@@ -14,6 +14,7 @@ import Network.Socket
 import System.Console.GetOpt
 import System.Environment
 import System.Exit
+import System.IO
 
 import Client
 import Common
@@ -96,10 +97,10 @@ main = reportingIOErrors $ do
             Left why -> do
                 case why of
                     TimedOut -> do
-                        putStrLn "Gave up: timeout"
+                        hPutStrLn stderr "Gave up: timeout"
                         exitWith $ ExitFailure 124
                     Interrupted -> do
-                        putStrLn "Gave up: interrupted"
+                        hPutStrLn stderr "Gave up: interrupted"
                         exitWith $ ExitFailure 130
 
 -- | Why a connection was given up on.
