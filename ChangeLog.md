@@ -72,6 +72,14 @@ Requires http-semantics 0.5, network-control 0.2 and time-manager 0.5.3.
   [#271](https://github.com/kazu-yamamoto/http2/pull/271)
 * Bump the version to 5.5.0, fix @since and require network-run 0.9
   [#272](https://github.com/kazu-yamamoto/http2/pull/272)
+* Follow time-manager's stopGracefullyAfter and forkManagedResult
+  [#273](https://github.com/kazu-yamamoto/http2/pull/273)
+* util: report IO errors in one line and say "Gave up" as tls does
+  [#274](https://github.com/kazu-yamamoto/http2/pull/274)
+* Unwrap the Maybe in refuseIfOddClosed with case
+  [#275](https://github.com/kazu-yamamoto/http2/pull/275)
+* util: second Ctrl-C on Windows throws UserInterrupt, exits with 1
+  [#276](https://github.com/kazu-yamamoto/http2/pull/276)
 
 ## 5.4.14
 
