@@ -60,6 +60,13 @@ withOutBodyIface ctx@Context{outputQ} strm tbq unmask k = do
                 Closed code -> return $ Just code
                 _otherwise -> return Nothing
 
+        -- What is queued and not sent is given up on, so that a cancel
+        -- needs no room in a queue the peer's shut window keeps full.
+        cancelQueued :: Maybe SomeException -> STM ()
+        cancelQueued mErr = do
+            _ <- flushTBQueue tbq
+            writeTBQueue tbq $ StreamingCancelled mErr
+
         cancelAfterFinish :: Maybe SomeException -> STM ()
         cancelAfterFinish mErr =
             writeTQueue outputQ $ makeOutputIO ctx strm Nothing (OReset mErr)
@@ -88,7 +95,7 @@ withOutBodyIface ctx@Context{outputQ} strm tbq unmask k = do
                     case (mClosed, mTerminated) of
                         (Nothing, Nothing) -> do
                             writeTVar terminated (Just StreamCancelled)
-                            writeTBQueue tbq $ StreamingCancelled mErr
+                            cancelQueued mErr
                         (Nothing, Just StreamCancelled) ->
                             -- Already cancelled
                             return ()
@@ -121,7 +128,7 @@ withOutBodyIface ctx@Context{outputQ} strm tbq unmask k = do
                         writeTBQueue tbq $ StreamingFinished Nothing
                     Just _ -> do
                         writeTVar terminated (Just StreamCancelled)
-                        writeTBQueue tbq $ StreamingCancelled mErr
+                        cancelQueued mErr
                 (Nothing, Just _) ->
                     -- We already terminated
                     return ()
