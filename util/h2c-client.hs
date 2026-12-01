@@ -4,10 +4,8 @@
 
 module Main where
 
-import Control.Concurrent
 import Control.Concurrent.STM
 import qualified Control.Exception as E
-import Control.Monad
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.List.NonEmpty as NE
 import Network.HTTP2.Client
@@ -16,6 +14,7 @@ import Network.Socket
 import System.Console.GetOpt
 import System.Environment
 import System.Exit
+import System.IO
 
 import Client
 import Common
@@ -86,23 +85,23 @@ main = reportingIOErrors $ do
         _ : [] -> showUsageAndExit ""
         h : p : [] -> return (h, p, ["/"])
         h : p : ps -> return (h, p, C8.pack <$> ps)
-    when (optMonitor opts) $ void $ forkIO $ monitor $ threadDelay 1000000
-    let cliconf = defaultClientConfig{authority = host}
-    -- On the first Ctrl-C, the connection is closed with GOAWAY.
-    interrupted <- newTVarIO False
-    onInterrupt $ atomically $ writeTVar interrupted True
-    giveUp <- givingUp opts interrupted
-    r <- run' cliconf host port (secondsToMicro $ optIdleTimeout opts) (client' opts paths) giveUp
-    case r of
-        Right () -> return ()
-        Left why -> do
-            case why of
-                TimedOut -> do
-                    putStrLn "Gave up: timeout"
-                    exitWith $ ExitFailure 124
-                Interrupted -> do
-                    putStrLn "Gave up: interrupted"
-                    exitWith $ ExitFailure 130
+    withMonitor (optMonitor opts) $ do
+        let cliconf = defaultClientConfig{authority = host}
+        -- On the first Ctrl-C, the connection is closed with GOAWAY.
+        interrupted <- newTVarIO False
+        onInterrupt $ atomically $ writeTVar interrupted True
+        giveUp <- givingUp opts interrupted
+        r <- run' cliconf host port (secondsToMicro $ optIdleTimeout opts) (client' opts paths) giveUp
+        case r of
+            Right () -> return ()
+            Left why -> do
+                case why of
+                    TimedOut -> do
+                        hPutStrLn stderr "Gave up: timeout"
+                        exitWith $ ExitFailure 124
+                    Interrupted -> do
+                        hPutStrLn stderr "Gave up: interrupted"
+                        exitWith $ ExitFailure 130
 
 -- | Why a connection was given up on.
 data GivenUp = TimedOut | Interrupted 

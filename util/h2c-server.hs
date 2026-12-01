@@ -2,10 +2,8 @@
 
 module Main (main) where
 
-import Control.Concurrent
 import Control.Concurrent.STM
 import qualified Control.Exception as E
-import Control.Monad
 import Network.HTTP2.Server
 import Network.Run.TCP
 import Network.Socket (unsafeGracefulClose)
@@ -69,24 +67,24 @@ main = reportingIOErrors $ do
     (host, port) <- case ips of
         [h, p] -> return (h, p)
         _ -> showUsageAndExit ""
-    when (optMonitor opts) $ void $ forkIO $ monitor $ threadDelay 1000000
-    -- On the first Ctrl-C, connections are sent GOAWAY and drained.
-    stopping <- newTVarIO False
-    let stop accepting = onInterrupt $ do
-            hPutStrLn stderr "stopping"
-            atomically $ writeTVar stopping True
-            accepting
-        shutdown = readTVar stopping >>= check
-        -- Closing gracefully, or a reset can wipe out GOAWAY.
-        tcpSettings =
-            defaultServerSettings
-                { settingsClose = \s -> unsafeGracefulClose s 5000
-                , settingsInstallShutdownHandler = stop
-                , settingsGracefulShutdownTimeout = Just $ optGrace opts
-                }
-    runTCPServerWithSettings tcpSettings (Just host) port $ \s -> do
-        E.bracket
-            (allocSimpleConfig' s 4096 $ secondsToMicro $ optIdleTimeout opts)
-            freeSimpleConfig
-            (\conf -> runGracefully defaultServerConfig conf server shutdown)
-    hPutStrLn stderr "stopped"
+    withMonitor (optMonitor opts) $ do
+        -- On the first Ctrl-C, connections are sent GOAWAY and drained.
+        stopping <- newTVarIO False
+        let stop accepting = onInterrupt $ do
+                hPutStrLn stderr "stopping"
+                atomically $ writeTVar stopping True
+                accepting
+            shutdown = readTVar stopping >>= check
+            -- Closing gracefully, or a reset can wipe out GOAWAY.
+            tcpSettings =
+                defaultServerSettings
+                    { settingsClose = \s -> unsafeGracefulClose s 5000
+                    , settingsInstallShutdownHandler = stop
+                    , settingsGracefulShutdownTimeout = Just $ optGrace opts
+                    }
+        runTCPServerWithSettings tcpSettings (Just host) port $ \s -> do
+            E.bracket
+                (allocSimpleConfig' s 4096 $ secondsToMicro $ optIdleTimeout opts)
+                freeSimpleConfig
+                (\conf -> runGracefully defaultServerConfig conf server shutdown)
+        hPutStrLn stderr "stopped"

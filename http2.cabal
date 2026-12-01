@@ -142,6 +142,7 @@ executable h2c-client
         network,
         network-run,
         stm,
+        time-manager,
         unix-time
 
     if !os(windows)
@@ -170,7 +171,8 @@ executable h2c-server
         http-types,
         network,
         network-run,
-        stm
+        stm,
+        time-manager
 
     if !os(windows)
         build-depends: unix
