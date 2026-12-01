@@ -81,6 +81,9 @@ Requires http-semantics 0.5, network-control 0.2 and time-manager 0.5.3.
 * util: second Ctrl-C on Windows throws UserInterrupt, exits with 1
   [#276](https://github.com/kazu-yamamoto/http2/pull/276)
 
+* Fixes from the final event-polling audit
+  [#277](https://github.com/kazu-yamamoto/http2/pull/277)
+
 ## 5.4.14
 
 * Validate CONNECT requests like the others.
