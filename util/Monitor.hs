@@ -1,9 +1,19 @@
-module Monitor (monitor, labelMe) where
+module Monitor (monitor, withMonitor, labelMe) where
 
+import Control.Concurrent (threadDelay)
 import Control.Monad
 import Data.List
 import Data.Maybe
 import GHC.Conc.Sync
+import qualified System.ThreadManager as T
+
+-- | Running the action with the monitor every second, if wanted, in a
+--   thread killed and waited for once the action is done.
+withMonitor :: Bool -> IO a -> IO a
+withMonitor False action = action
+withMonitor True action = T.withThreadManager 1000000 $ \mgr -> do
+    T.forkManaged mgr "monitor" $ monitor $ threadDelay 1000000
+    action
 
 monitor :: IO () -> IO ()
 monitor action = do
