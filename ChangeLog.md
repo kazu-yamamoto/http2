@@ -84,6 +84,9 @@ Requires http-semantics 0.5, network-control 0.2 and time-manager 0.5.3.
 * Fixes from the final event-polling audit
   [#277](https://github.com/kazu-yamamoto/http2/pull/277)
 
+* util: drop async from h2c-client
+  [#278](https://github.com/kazu-yamamoto/http2/pull/278)
+
 ## 5.4.14
 
 * Validate CONNECT requests like the others.
