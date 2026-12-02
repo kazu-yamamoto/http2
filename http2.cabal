@@ -135,7 +135,6 @@ executable h2c-client
     ghc-options:        -Wall -threaded -rtsopts
     build-depends:
         base >=4.9 && <5,
-        async,
         bytestring,
         http-types,
         http2,

@@ -4,7 +4,7 @@
 
 module Client where
 
-import Control.Concurrent.Async
+import Control.Concurrent.STM
 import qualified Control.Exception as E
 import Control.Monad
 import Data.ByteString (ByteString)
@@ -15,6 +15,7 @@ import Network.HTTP.Types
 import System.IO
 import System.IO.Error (isEOFError)
 import Text.Printf
+import qualified System.ThreadManager as T
 
 import Network.HTTP2.Client
 
@@ -36,7 +37,17 @@ client Options{..} paths sendRequest _aux = do
     let cli
             | optPerformance /= 0 = clientPF optPerformance sendRequest
             | otherwise = clientNReqs optNumOfReqs sendRequest
-    mapConcurrently_ cli paths
+    concurrentlyAll_ $ map cli paths
+
+-- | Running the actions in threads of their own.  The first to fail is
+--   rethrown, and the others are killed with the manager.
+concurrentlyAll_ :: [IO ()] -> IO ()
+concurrentlyAll_ ios = T.withThreadManager 1000000 $ \mgr -> do
+    ts <- mapM (T.forkManagedResult mgr "h2c client path") ios
+    let failed = foldr (orElse . (either pure (const retry) <=< T.waitManagedSTM)) retry ts
+        allDone = mapM_ (void . T.waitManagedSTM) ts
+    r <- atomically $ (Just <$> failed) `orElse` (Nothing <$ allDone)
+    mapM_ E.throwIO r
 
 clientNReqs :: Int -> SendRequest -> Path -> IO ()
 clientNReqs n0 sendRequest path = do
