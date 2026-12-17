@@ -139,7 +139,7 @@ executable h2c-client
         http-types,
         http2,
         network,
-        network-run,
+        network-run >=0.9 && <0.10,
         stm,
         time-manager,
         unix-time
@@ -169,7 +169,7 @@ executable h2c-server
         http2,
         http-types,
         network,
-        network-run,
+        network-run >=0.9 && <0.10,
         stm,
         time-manager
 
