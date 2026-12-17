@@ -57,10 +57,12 @@ defaultOptions =
         }
 
 usage :: String
-usage = "Usage: h2c-server [OPTION] <addr> <port>"
+usage = "Usage: h2c-server [OPTION] addr port"
 
+-- | Errors on a connection are the connection's own; what reaches here
+--   is an IOException, such as a port in use.
 main :: IO ()
-main = reportingIOErrors $ do
+main = reportingErrors (const Nothing) $ do
     labelMe "h2c-server main"
     args <- getArgs
     (opts, ips) <- serverOpts args
