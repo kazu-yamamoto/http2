@@ -45,7 +45,7 @@ options =
     , Option
         ['n']
         ["number-of-requests"]
-        (ReqArg (numArg "number of requests" $ \n o -> o{optNumOfReqs = n}) "<n>")
+        (ReqArg (positiveArg "number of requests" $ \n o -> o{optNumOfReqs = n}) "<n>")
         "specify the number of requests"
     , Option
         ['m']
@@ -76,7 +76,7 @@ clientOpts :: [String] -> IO (Options, [String])
 clientOpts = parseOpts usage options defaultOptions
 
 main :: IO ()
-main = reportingIOErrors $ do
+main = reportingErrors http2Error $ do
     labelMe "h2c-client main"
     args <- getArgs
     (opts, ips) <- clientOpts args
@@ -91,7 +91,20 @@ main = reportingIOErrors $ do
         interrupted <- newTVarIO False
         onInterrupt $ atomically $ writeTVar interrupted True
         giveUp <- givingUp opts interrupted
-        r <- run' cliconf host port (secondsToMicro $ optIdleTimeout opts) (client' opts paths) giveUp
+        -- Without -T in interactive mode, connecting is bounded by -I.
+        connecting <-
+            if optInteractive opts
+                then (`orElse` giveUp) <$> deadline (optIdleTimeout opts)
+                else return giveUp
+        r <-
+            run'
+                cliconf
+                host
+                port
+                (secondsToMicro $ optIdleTimeout opts)
+                (client' opts paths)
+                connecting
+                giveUp
         case r of
             Right () -> return ()
             Left why -> do
@@ -104,21 +117,32 @@ main = reportingIOErrors $ do
                         exitWith $ ExitFailure 130
 
 -- | Why a connection was given up on.
-data GivenUp = TimedOut | Interrupted 
+data GivenUp = TimedOut | Interrupted
 
--- | What a connection gives up on: its deadline, unless it is interactive
---   or has none, and an interrupt.
+-- | What a connection gives up on: its deadline, unless it is interactive,
+--   and an interrupt.
 givingUp :: Options -> TVar Bool -> IO (STM GivenUp)
 givingUp opts interrupted = do
-    deadline <-
-        if optInteractive opts || optTimeout opts <= 0
+    expired <-
+        if optInteractive opts
             then return retry
-            else do
-                expired <- registerDelay $ secondsToMicro $ optTimeout opts
-                return $ TimedOut <$ (readTVar expired >>= check)
-    return $ deadline `orElse` (Interrupted <$ (readTVar interrupted >>= check))
+            else deadline $ optTimeout opts
+    return $ expired `orElse` (Interrupted <$ (readTVar interrupted >>= check))
 
--- | Connecting and running the client, both given up on with the 'STM'.
+-- | 'TimedOut' once the seconds given have passed; never for 0.
+deadline :: Int -> IO (STM GivenUp)
+deadline 0 = return retry
+deadline n = do
+    expired <- registerDelay $ secondsToMicro n
+    return $ TimedOut <$ (readTVar expired >>= check)
+
+-- | The library's exceptions, reported in one line.
+http2Error :: E.SomeException -> Maybe String
+http2Error e = show <$> (E.fromException e :: Maybe HTTP2Error)
+
+-- | Connecting, given up on with the first 'STM', and running the client,
+--   given up on with the second.  Closing gracefully after the client, or
+--   a reset can wipe out GOAWAY.
 run'
     :: ClientConfig
     -> HostName
@@ -126,10 +150,13 @@ run'
     -> Int
     -> Client a
     -> STM g
+    -> STM g
     -> IO (Either g a)
-run' cliconf host port idle f giveUp = do
+run' cliconf host port idle f connecting giveUp = do
     addr <- resolve Stream (Just host) port [AI_ADDRCONFIG] NE.head
-    E.bracket (openClientSocketWith [] addr giveUp) (either (const $ return ()) close) $ \case
+    E.bracket
+        (openClientSocketWith [] addr connecting)
+        (either (const $ return ()) (`gracefulClose` 1000)) $ \case
         Left g -> return $ Left g
         Right s ->
             E.bracket
