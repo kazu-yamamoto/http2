@@ -676,6 +676,16 @@ spec = do
                 frames <- rawExchange [settingsAck, recordRequest "5000", body 5000 True]
                 resets frames `shouldBe` [(FrameGoAway, 0, EnhanceYourCalm)]
 
+        it "keeps the connection window of 65535 when told a smaller one" $
+            -- It used to send WINDOW_UPDATE of a negative increment.
+            withServer runServerSmallConnection $ do
+                threadDelay 10000
+                frames <- rawExchange []
+                [typ | (typ, _, _) <- frames] `shouldBe` [FrameSettings, FrameSettings]
+                let body = [dataFrame 1 (B.replicate 10000 0x61) (n == 6) | n <- [1 .. 6 :: Int]]
+                recordExchange (recordRequest "60000" : body)
+                    `shouldReturn` Just (Right 60000)
+
         it "applies a smaller header table once it is acknowledged" $
             withServer runServerTight $ do
                 threadDelay 10000
@@ -1178,6 +1188,11 @@ runServerTight set = runTCPServerWithSettings set (Just host) port $ \s ->
                     , headerTableSize = 0
                     }
             }
+
+runServerSmallConnection :: ServerSettings -> IO ()
+runServerSmallConnection set = runTCPServerWithSettings set (Just host) port $ \s ->
+    E.bracket (allocSimpleConfig s 32768) freeSimpleConfig $ \conf ->
+        run defaultServerConfig{connectionWindowSize = 1000} conf server
 
 settingsAck :: ByteString
 settingsAck = encodeFrame (EncodeInfo (setAck defaultFlags) 0 Nothing) $ SettingsFrame []

@@ -292,7 +292,9 @@ newContext roleInfo Config{..} watchdog cacheSiz connRxWS mySettings mdone = do
         (Just (fromMaybe defaultHeaderListSizeLimit (maxHeaderListSize mySettings)))
         decodeDynamicTable
     txFlow          <- newTVarIO (newTxFlow $ fromIntegral defaultWindowSize) -- 64K
-    rxFlow          <- newIORef (newRxFlow $ fromIntegral connRxWS)
+    -- Only WINDOW_UPDATE changes the window of 65535 a connection starts
+    -- with, and never makes it smaller (RFC 9113, section 6.9.2).
+    rxFlow          <- newIORef (newRxFlow $ fromIntegral $ max defaultWindowSize connRxWS)
     pingRate        <- newRate
     settingsRate    <- newRate
     emptyFrameRate  <- newRate
@@ -363,9 +365,12 @@ isServer ctx = role ctx == Server
 getMyNewStreamId :: Context -> STM StreamId
 getMyNewStreamId Context{..} = do
     n <- readTVar myStreamId
-    let n' = n + 2
-    writeTVar myStreamId n'
+    -- Used up: a new connection is needed (RFC 9113, section 5.1.1).
+    when (n > maxStreamId) $ throwSTM $ RequestIsUnprocessed Nothing
+    writeTVar myStreamId $ n + 2
     return n
+  where
+    maxStreamId = 2147483647 -- 31 bits
 
 getPeerStreamID :: Context -> IO StreamId
 getPeerStreamID ctx = readIORef $ peerStreamId ctx
@@ -662,7 +667,10 @@ openEvenStreamTry' ctx@Context{..} = do
         let open = do
                 peerMaxStreams ctx >>= waitIncEven evenStreamTable
                 Just <$> getMyNewStreamId ctx
-        open `orElse` return Nothing
+            -- No stream identifier is left.
+            usedUp (RequestIsUnprocessed _) = return Nothing
+            usedUp e = throwSTM e
+        (open `catchSTM` usedUp) `orElse` return Nothing
     forM msid $ \sid -> do
         newstrm <- newEvenStream sid $ initialWindowSize mySettings
         withPeerWindow ctx newstrm $ insertEven evenStreamTable sid newstrm
