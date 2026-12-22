@@ -42,7 +42,8 @@ decodeHeader
     -> ByteString
     -- ^ An HPACK format
     -> IO [Header]
-decodeHeader dyntbl inp = decodeHPACK dyntbl inp (decodeSimple (toTokenHeader dyntbl))
+decodeHeader dyntbl inp =
+    truncated $ decodeHPACK dyntbl inp (decodeSimple (toTokenHeader dyntbl))
 
 -- | Converting the HPACK format to 'TokenHeaderList'
 --   and 'ValueTable'.
@@ -69,8 +70,12 @@ decodeTokenHeader
     -> IO TokenHeaderTable
 decodeTokenHeader dyntbl inp = do
     lim <- getHeaderListSizeLimit dyntbl
-    decodeHPACK dyntbl inp (decodeSophisticatedWithLimit lim (toTokenHeader dyntbl))
-        `E.catch` \BufferOverrun -> E.throwIO HeaderBlockTruncated
+    truncated $
+        decodeHPACK dyntbl inp (decodeSophisticatedWithLimit lim (toTokenHeader dyntbl))
+
+-- | The block ended in the middle of a field.
+truncated :: IO a -> IO a
+truncated act = act `E.catch` \BufferOverrun -> E.throwIO HeaderBlockTruncated
 
 decodeHPACK
     :: DynamicTable
@@ -377,6 +382,9 @@ decodeS mask isH n hufdec rbuf = do
     let p = mask w
         huff = isH w
     len <- decodeI n p rbuf
+    -- Before the Huffman decoder makes room for what is claimed.
+    left <- remainingSize rbuf
+    when (left < len) $ E.throwIO BufferOverrun
     if huff
         then hufdec rbuf len
         else extractByteString rbuf len
