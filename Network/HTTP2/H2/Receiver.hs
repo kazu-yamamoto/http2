@@ -95,10 +95,24 @@ frameReceiver ctx@Context{receiverDone} conf =
         hd <- readHeader
         rxTick $ watchdog ctx
         when (BS.null hd) $ E.throwIO ConnectionIsClosed
-        processFrame ctx conf $ decodeFrameHeader hd
+        let typhdr = decodeFrameHeader hd
+        checkContinued ctx typhdr
+        processFrame ctx conf typhdr
         loop
 
 ----------------------------------------------------------------
+
+-- | Within a field block, only CONTINUATION on the same stream may come,
+--   whatever the type or the stream of the frame (RFC 9113, section 6.10).
+checkContinued :: Context -> (FrameType, FrameHeader) -> IO ()
+checkContinued Context{continued} (ftyp, FrameHeader{streamId}) = do
+    mx <- readIORef continued
+    case mx of
+        Just hc
+            | hcStreamId hc /= streamId || ftyp /= FrameContinuation ->
+                E.throwIO $
+                    ConnectionErrorIsSent ProtocolError streamId "continuation frame must follow"
+        _ -> return ()
 
 processFrame :: Context -> Config -> (FrameType, FrameHeader) -> IO ()
 processFrame ctx _conf (fid, FrameHeader{streamId})
@@ -111,14 +125,10 @@ processFrame ctx _conf (FramePushPromise, FrameHeader{streamId})
     | isServer ctx =
         E.throwIO $
             ConnectionErrorIsSent ProtocolError streamId "push promise is not allowed"
-processFrame ctx@Context{..} conf (ftyp, FrameHeader{payloadLength, streamId})
-    | ftyp > maxFrameType = do
-        mx <- readIORef continued
-        case mx of
-            Nothing -> do
-                -- ignoring unknown frame
-                void $ readPayload ctx conf payloadLength
-            Just _ -> E.throwIO $ ConnectionErrorIsSent ProtocolError streamId "unknown frame"
+processFrame ctx conf (ftyp, FrameHeader{payloadLength})
+    | ftyp > maxFrameType =
+        -- ignoring unknown frame
+        void $ readPayload ctx conf payloadLength
 processFrame ctx@Context{..} conf typhdr@(ftyp, header) = do
     -- My SETTINGS_MAX_FRAME_SIZE
     -- My SETTINGS_ENABLE_PUSH
@@ -165,7 +175,7 @@ controlOrStream ctx@Context{..} conf ftyp header@FrameHeader{flags, streamId, pa
         -- before one was made -- so this resets by identifier alone.
         push header bs ctx `E.catch` resetPromised
     | otherwise = do
-        mcont <- checkContinued
+        mcont <- readIORef continued
         mstrm <- getStream ctx ftyp streamId
         bs <- readPayload ctx conf payloadLength
         case mcont of
@@ -229,18 +239,6 @@ controlOrStream ctx@Context{..} conf ftyp header@FrameHeader{flags, streamId, pa
             closed ctx strm $ ResetByMe $ E.toException e
             enqueueControl controlQ $ CFrames Nothing [resetFrame err sid]
         reset e = E.throwIO e
-
-    checkContinued :: IO (Maybe HeaderContinuation)
-    checkContinued = do
-        mx <- readIORef continued
-        case mx of
-            Nothing -> return ()
-            Just hc
-                | hcStreamId hc == streamId && ftyp == FrameContinuation -> return ()
-                | otherwise ->
-                    E.throwIO $
-                        ConnectionErrorIsSent ProtocolError streamId "continuation frame must follow"
-        return mx
 
     continuation
         :: HeaderContinuation -> HeaderBlockFragment -> Maybe Stream -> IO ()

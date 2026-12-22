@@ -660,6 +660,24 @@ spec = do
                 frames <- rawExchange [openStreamFrame 1, trailers]
                 resets frames `shouldContain` [(FrameRSTStream, 1, ProtocolError)]
 
+        it "refuses any other frame within a field block" $
+            -- RFC 9113, section 6.10.  Frames on stream 0 used to be let
+            -- through.
+            withServer runServer $ do
+                threadDelay 10000
+                forM_ intruders $ \(name, intruder) -> do
+                    frames <- rawExchange [headersFrame 1 False, intruder, lastContinuation 1]
+                    (name, resets frames)
+                        `shouldBe` (name, [(FrameGoAway, 0, ProtocolError)])
+                    [() | (FramePing, _, _) <- frames] `shouldBe` []
+
+        it "accepts a field block in HEADERS and CONTINUATION" $
+            withServer runServer $ do
+                threadDelay 10000
+                frames <- rawExchange [headersFrame 1 False, lastContinuation 1]
+                resets frames `shouldBe` []
+                [sid | (FrameHeaders, sid, _) <- frames] `shouldBe` [1]
+
         it "resets a CONNECT request without :authority" $
             withServer runServer $ do
                 threadDelay 10000
@@ -2652,6 +2670,35 @@ openStreamFrame sid = encodeFrame einfo $ HeadersFrame Nothing hdr
             , (":path", "/")
             , (":method", "GET")
             ]
+
+-- | A GET ending its stream, whose field block ends here or not.
+headersFrame :: StreamId -> Bool -> ByteString
+headersFrame sid endOfHeader =
+    encodeFrame (EncodeInfo flgs sid Nothing) $
+        HeadersFrame Nothing $
+            hpackEncode getRequest
+  where
+    flgs = setEndStream $ (if endOfHeader then setEndHeader else id) defaultFlags
+
+lastContinuation :: StreamId -> ByteString
+lastContinuation sid =
+    encodeFrame (EncodeInfo (setEndHeader defaultFlags) sid Nothing) $
+        ContinuationFrame $
+            hpackEncode [("x-last", "1")]
+
+-- | Frames which must not come between HEADERS and CONTINUATION on stream 1.
+intruders :: [(String, ByteString)]
+intruders =
+    [ ("PING", on 0 $ PingFrame "01234567")
+    , ("SETTINGS", on 0 $ SettingsFrame [])
+    , ("WINDOW_UPDATE on 0", on 0 $ WindowUpdateFrame 1)
+    , ("WINDOW_UPDATE on 1", on 1 $ WindowUpdateFrame 1)
+    , ("HEADERS on 3", headersFrame 3 True)
+    , ("CONTINUATION on 3", lastContinuation 3)
+    , ("unknown", B.pack [0, 0, 0, 0xfa, 0, 0, 0, 0, 0])
+    ]
+  where
+    on sid = encodeFrame (EncodeInfo defaultFlags sid Nothing)
 
 -- | Speak raw frames to the server and collect what it says back.
 rawExchange :: [ByteString] -> IO [(FrameType, StreamId, ByteString)]
