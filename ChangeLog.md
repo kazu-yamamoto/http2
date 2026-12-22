@@ -1,5 +1,20 @@
 # ChangeLog for http2
 
+## 5.5.1
+
+* Take time-manager 0.5.3 and network-run 0.9.0 from Hackage
+  [#279](https://github.com/kazu-yamamoto/http2/pull/279)
+* util: require network-run 0.9 for h2c-client and h2c-server
+  [#280](https://github.com/kazu-yamamoto/http2/pull/280)
+* util: follow the util program spec
+  [#281](https://github.com/kazu-yamamoto/http2/pull/281)
+* Refuse malformed fields as RFC 9113 asks
+  [#282](https://github.com/kazu-yamamoto/http2/pull/282)
+* Do not write past the write buffer in cioWriteBytes
+  [#283](https://github.com/kazu-yamamoto/http2/pull/283)
+* Refuse any other frame within a field block
+  [#284](https://github.com/kazu-yamamoto/http2/pull/284)
+
 ## 5.5.0
 
 Breaking: the server's `runWith` and `runIOWith` are removed; use

@@ -1,6 +1,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE TypeApplications #-}
 
 module HTTP2.ClientSpec (spec) where
 
@@ -14,6 +15,7 @@ import Data.ByteString.Builder (Builder, byteString)
 import Data.Foldable (for_)
 import Data.Maybe
 import Data.Traversable (for)
+import Data.Word (Word8)
 import Network.HTTP.Semantics
 import Network.HTTP.Types
 import Network.Run.TCP hiding (defaultSettings)
@@ -116,6 +118,18 @@ spec = do
                         status `shouldThrow` malformed
                         status
                     r `shouldBe` Just (Just ok200)
+
+        it "refuses PUSH_PROMISE within a field block" $ do
+            -- HEADERS, PUSH_PROMISE for stream 2 and CONTINUATION, on
+            -- stream 1.
+            let frames =
+                    "\0\0\1\1\0\0\0\0\1\x88"
+                        <> "\0\0\x12\5\4\0\0\0\1\0\0\0\2\x82\x86\x84\x41\9localhost"
+                        <> "\0\0\0\9\4\0\0\0\1"
+            withServerAnswering frames $ \p -> do
+                let request sendRequest _aux =
+                        sendRequest (requestNoBody methodGet "/" []) $ return . responseStatus
+                timeout 2000000 (runClientTo p request) `shouldThrow` protocolError
 
         it "gives up a request waiting for the response" $
             withServer (runServer givingUpServer) $ do
@@ -294,24 +308,38 @@ malformed :: Selector HTTP2Error
 malformed (StreamErrorIsSent ProtocolError 1 _) = True
 malformed _ = False
 
+-- | A connection error of ours.
+protocolError :: Selector HTTP2Error
+protocolError (ConnectionErrorIsSent ProtocolError _ _) = True
+protocolError _ = False
+
 -- | A server which answers stream 1 with the field block, and stream 3
 --   with 200.
 withMalformedServer :: ByteString -> (String -> IO a) -> IO a
-withMalformedServer block action =
+withMalformedServer = withServerAnswering . answerFrame 1
+
+-- | HEADERS with END_STREAM and END_HEADERS.
+answerFrame :: Word8 -> ByteString -> ByteString
+answerFrame sid blk =
+    B.pack [0, 0, fromIntegral $ B.length blk, 1, 5, 0, 0, 0, sid] <> blk
+
+-- | A server which answers stream 1 with the octets, and stream 3 with 200.
+withServerAnswering :: ByteString -> (String -> IO a) -> IO a
+withServerAnswering answer1 action =
     E.bracket listenLocal NS.close $ \ls -> do
         p <- NS.socketPort ls
         _ <- forkIO $ E.bracket (fst <$> NS.accept ls) NS.close $ \s -> do
             NSB.sendAll s "\0\0\0\4\0\0\0\0\0" -- an empty SETTINGS
             waitRequest s 1 ""
-            NSB.sendAll s $ answer 1 block
-            waitRequest s 3 ""
-            NSB.sendAll s $ answer 3 "\x88"
-            void $ NSB.recv s 4096
+            NSB.sendAll s answer1
+            void $ E.try @E.IOException $ do
+                waitRequest s 3 ""
+                NSB.sendAll s $ answerFrame 3 "\x88"
+                void $ NSB.recv s 4096
         action $ show p
   where
     -- The type, the flags and the stream identifier of HEADERS.
     headers sid = "\1\5\0\0\0" <> B.singleton sid
-    answer sid blk = B.pack [0, 0, fromIntegral $ B.length blk] <> headers sid <> blk
     waitRequest s sid acc
         | headers sid `B.isInfixOf` acc = return ()
         | otherwise = do
