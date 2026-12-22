@@ -14,6 +14,8 @@
   [#283](https://github.com/kazu-yamamoto/http2/pull/283)
 * Refuse any other frame within a field block
   [#284](https://github.com/kazu-yamamoto/http2/pull/284)
+* Apply the peer's SETTINGS and open streams atomically
+  [#285](https://github.com/kazu-yamamoto/http2/pull/285)
 
 ## 5.5.0
 
