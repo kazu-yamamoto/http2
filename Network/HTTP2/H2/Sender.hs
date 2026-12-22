@@ -12,7 +12,7 @@ import Control.Concurrent.STM
 import qualified Control.Exception as E
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BS.Lazy
-import Data.IORef (modifyIORef', readIORef, writeIORef)
+import Data.IORef (readIORef, writeIORef)
 import Data.IntMap.Strict (IntMap)
 import Foreign.Ptr (castPtr, minusPtr, plusPtr)
 import Network.ByteOrder
@@ -43,33 +43,30 @@ data Switch
     | Abandoned
 
 -- Peer SETTINGS_INITIAL_WINDOW_SIZE
--- Adjusting initial window size for streams
+-- Adjusting initial window size for streams, in one transaction with the
+-- settings: a stream is put in its table with the window of either the old
+-- settings, and is adjusted here, or the new ones ('withPeerWindow').
 updatePeerSettings :: Context -> SettingsList -> IO ()
-updatePeerSettings Context{peerSettings, oddStreamTable, evenStreamTable} peerAlist = do
-    oldws <- initialWindowSize <$> readIORef peerSettings
-    modifyIORef' peerSettings $ \old -> fromSettingsList old peerAlist
-    newws <- initialWindowSize <$> readIORef peerSettings
-    -- FIXME: race condition
-    -- 1) newOddStream reads old peerSettings and
-    --    insert it to its stream table after adjusting.
-    -- 2) newOddStream reads new peerSettings and
-    --    insert it to its stream table before adjusting.
-    let dif = newws - oldws
+updatePeerSettings Context{peerSettings, oddStreamTable, evenStreamTable} peerAlist = atomically $ do
+    old <- readTVar peerSettings
+    let new = fromSettingsList old peerAlist
+        dif = initialWindowSize new - initialWindowSize old
+    writeTVar peerSettings $! new
     when (dif /= 0) $ do
         getOddStreams oddStreamTable >>= updateAllStreamTxFlow dif
         getEvenStreams evenStreamTable >>= updateAllStreamTxFlow dif
   where
-    updateAllStreamTxFlow :: WindowSize -> IntMap Stream -> IO ()
+    updateAllStreamTxFlow :: WindowSize -> IntMap Stream -> STM ()
     updateAllStreamTxFlow siz strms =
-        forM_ strms $ \strm -> increaseStreamWindowSize strm siz `E.catch` connectionError
+        forM_ strms $ \strm -> increaseStreamWindowSize strm siz `catchSTM` connectionError
     -- RFC 9113, section 6.9.2: "An endpoint MUST treat a change to
     -- SETTINGS_INITIAL_WINDOW_SIZE that causes any flow-control window to
     -- exceed the maximum size as a connection error of type
     -- FLOW_CONTROL_ERROR."  The same overflow from a WINDOW_UPDATE is a stream
     -- error, which is what 'increaseStreamWindowSize' raises.
     connectionError (StreamErrorIsSent err sid msg) =
-        E.throwIO $ ConnectionErrorIsSent err sid msg
-    connectionError e = E.throwIO e
+        throwSTM $ ConnectionErrorIsSent err sid msg
+    connectionError e = throwSTM e
 
 -- | Whether the sender is done: nothing left to send, and the receiver
 -- done or the application done.  Otherwise it waits for something to send,
