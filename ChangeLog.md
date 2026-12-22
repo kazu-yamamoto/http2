@@ -20,6 +20,8 @@
   [#286](https://github.com/kazu-yamamoto/http2/pull/286)
 * Signal the smallest dynamic table size limit and the final one
   [#287](https://github.com/kazu-yamamoto/http2/pull/287)
+* Apply settings below the defaults once they are acknowledged
+  [#288](https://github.com/kazu-yamamoto/http2/pull/288)
 
 ## 5.5.0
 
