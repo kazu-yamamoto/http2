@@ -24,6 +24,8 @@
   [#288](https://github.com/kazu-yamamoto/http2/pull/288)
 * End a streaming body even while the window is shut
   [#289](https://github.com/kazu-yamamoto/http2/pull/289)
+* Give up waiting for a pushed response as well
+  [#290](https://github.com/kazu-yamamoto/http2/pull/290)
 
 ## 5.5.0
 
