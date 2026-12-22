@@ -8,6 +8,8 @@ import Control.Concurrent
 import Control.Concurrent.STM
 import qualified Control.Exception as E
 import Control.Monad
+import Data.ByteString (ByteString)
+import qualified Data.ByteString as B
 import Data.ByteString.Builder (Builder, byteString)
 import Data.Foldable (for_)
 import Data.Maybe
@@ -103,6 +105,17 @@ spec = do
                     Just (Left ConnectionIsClosed) -> return ()
                     Just (Left err) -> expectationFailure $ "Raise unexpected exception " ++ show err
                     Just (Right ()) -> expectationFailure "Answered on an ended connection"
+
+        it "resets a malformed response and goes on" $
+            -- No :status, a bad one, a pseudo-header field of requests,
+            -- and a connection-specific field.
+            forM_ ["\0\1a\1b", "\8\5\&200\r\n", "\x88\x84", "\x88\0\x11transfer-encoding\7chunked"] $ \bad ->
+                withMalformedServer bad $ \p -> do
+                    r <- timeout 2000000 $ runClientTo p $ \sendRequest _aux -> do
+                        let status = sendRequest (requestNoBody methodGet "/" []) $ return . responseStatus
+                        status `shouldThrow` malformed
+                        status
+                    r `shouldBe` Just (Just ok200)
 
         it "gives up a request waiting for the response" $
             withServer (runServer givingUpServer) $ do
@@ -276,6 +289,35 @@ streamError :: Selector HTTP2Error
 streamError StreamResetIsReceived{} = True
 streamError _ = False
 
+-- | A response we have reset for being malformed.
+malformed :: Selector HTTP2Error
+malformed (StreamErrorIsSent ProtocolError 1 _) = True
+malformed _ = False
+
+-- | A server which answers stream 1 with the field block, and stream 3
+--   with 200.
+withMalformedServer :: ByteString -> (String -> IO a) -> IO a
+withMalformedServer block action =
+    E.bracket listenLocal NS.close $ \ls -> do
+        p <- NS.socketPort ls
+        _ <- forkIO $ E.bracket (fst <$> NS.accept ls) NS.close $ \s -> do
+            NSB.sendAll s "\0\0\0\4\0\0\0\0\0" -- an empty SETTINGS
+            waitRequest s 1 ""
+            NSB.sendAll s $ answer 1 block
+            waitRequest s 3 ""
+            NSB.sendAll s $ answer 3 "\x88"
+            void $ NSB.recv s 4096
+        action $ show p
+  where
+    -- The type, the flags and the stream identifier of HEADERS.
+    headers sid = "\1\5\0\0\0" <> B.singleton sid
+    answer sid blk = B.pack [0, 0, fromIntegral $ B.length blk] <> headers sid <> blk
+    waitRequest s sid acc
+        | headers sid `B.isInfixOf` acc = return ()
+        | otherwise = do
+            bs <- NSB.recv s 4096
+            unless (B.null bs) $ waitRequest s sid $ acc <> bs
+
 -- | A server which answers the client's SETTINGS and then resets the
 --   connection, as one killed in the middle of a request does.
 withResettingServer :: (String -> IO a) -> IO a
@@ -290,12 +332,13 @@ withResettingServer action =
             NS.setSockOpt s NS.Linger (NS.StructLinger 1 0)
             NS.close s
         action $ show p
-  where
-    listenLocal = do
-        ls <- NS.socket NS.AF_INET NS.Stream NS.defaultProtocol
-        NS.bind ls $ NS.SockAddrInet 0 $ NS.tupleToHostAddress (127, 0, 0, 1)
-        NS.listen ls 1
-        return ls
+
+listenLocal :: IO NS.Socket
+listenLocal = do
+    ls <- NS.socket NS.AF_INET NS.Stream NS.defaultProtocol
+    NS.bind ls $ NS.SockAddrInet 0 $ NS.tupleToHostAddress (127, 0, 0, 1)
+    NS.listen ls 1
+    return ls
 
 -- | Running a test server for the duration of the action, then telling it
 --   to stop.  'killThread' is no good here: it does not reach a thread
