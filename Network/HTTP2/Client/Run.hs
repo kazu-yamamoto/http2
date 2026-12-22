@@ -366,7 +366,7 @@ makeStream ctx@Context{..} scheme auth (Request req) = do
 sendRequest :: Config -> Context -> Stream -> OutObj -> Bool -> IO ()
 sendRequest Config{..} ctx@Context{..} strm OutObj{..} io = do
     let sid = streamNumber strm
-    (mnext, mtbq) <- (`E.onException` abandon sid) $ case outObjBody of
+    (mnext, mq) <- (`E.onException` abandon sid) $ case outObjBody of
         OutBodyNone -> return (Nothing, Nothing)
         OutBodyFile (FileSpec path fileoff bytecount) -> do
             (pread, sentinel) <- confPositionReadMaker path
@@ -387,12 +387,12 @@ sendRequest Config{..} ctx@Context{..} strm OutObj{..} io = do
     let ot = OHeader outObjHeaders mnext outObjTrailers
     if io
         then do
-            let out = makeOutputIO ctx strm mtbq ot
+            let out = makeOutputIO ctx strm mq ot
             pushOutput sid out `E.onException` abandon sid
         else do
-            (pop, out) <- makeOutput strm ot
+            (pop, out) <- makeOutput strm mq ot
             pushOutput sid out `E.onException` abandon sid
-            lc <- newLoopCheck strm mtbq
+            lc <- newLoopCheck strm mq
             -- What goes wrong reaches the request through its stream, reset
             -- for it; thrown on here, it was printed as well.
             T.forkManagedUnmask threadManager label $ \unmask ->
@@ -432,12 +432,12 @@ sendStreaming
     :: Context
     -> Stream
     -> (OutBodyIface -> IO ())
-    -> IO (TBQueue StreamingChunk)
+    -> IO StreamingQ
 sendStreaming ctx@Context{..} strm strmbdy = do
-    tbq <- newTBQueueIO 10 -- fixme: hard coding: 10
+    q <- newStreamingQ
     T.forkManagedUnmask appThreadManager label $ \unmask ->
-        quietOnEnd $ withOutBodyIface ctx strm tbq unmask strmbdy
-    return tbq
+        quietOnEnd $ withOutBodyIface ctx strm q unmask strmbdy
+    return q
   where
     label = "H2 request streaming sender for stream " ++ show (streamNumber strm)
 

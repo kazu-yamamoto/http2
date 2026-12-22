@@ -15,7 +15,6 @@ import Control.Concurrent.STM
 import qualified Control.Exception as E
 import Control.Monad
 import Network.Control
-import Network.HTTP.Semantics.IO
 import qualified System.ThreadManager as T
 
 import Network.HTTP2.H2.Context
@@ -30,12 +29,13 @@ syncWithSender
     -> LoopCheck
     -> IO ()
 syncWithSender ctx@Context{..} strm otyp lc = do
-    (pop, out) <- makeOutput strm otyp
+    (pop, out) <- makeOutput strm (lcQ lc) otyp
     enqueueOutput outputQ out
     syncWithSender' ctx pop lc
 
-makeOutput :: Stream -> OutputType -> IO (STM Sync, Output)
-makeOutput strm otyp = do
+makeOutput
+    :: Stream -> Maybe StreamingQ -> OutputType -> IO (STM Sync, Output)
+makeOutput strm mq otyp = do
     var <- newEmptyTMVarIO
     let push mout = case mout of
             Nothing -> atomically $ putTMVar var Done
@@ -49,6 +49,7 @@ makeOutput strm otyp = do
                 , outputType = otyp
                 , outputSync = push
                 , outputFail = failed
+                , outputWindowless = betweenChunks mq
                 }
     return (pop, out)
 
@@ -63,8 +64,8 @@ makeOutput strm otyp = do
 -- it can go on, the way 'syncWithSender'' does it for the other interfaces;
 -- only when it has to wait is a thread used for it.
 makeOutputIO
-    :: Context -> Stream -> Maybe (TBQueue StreamingChunk) -> OutputType -> Output
-makeOutputIO ctx@Context{..} strm mtbq otyp = out
+    :: Context -> Stream -> Maybe StreamingQ -> OutputType -> Output
+makeOutputIO ctx@Context{..} strm mq otyp = out
   where
     push mout = case mout of
         Nothing -> return ()
@@ -77,31 +78,32 @@ makeOutputIO ctx@Context{..} strm mtbq otyp = out
                     T.forkManaged threadManager "H2 output waiting for its window" $ do
                         ok <- waitToContinue watchdog ready
                         when ok $ enqueueOutput outputQ ot
-    ready = readyToContinue (abandonedSTM ctx) strm mtbq
+    ready = readyToContinue (abandonedSTM ctx) strm mq
     out =
         Output
             { outputStream = strm
             , outputType = otyp
             , outputSync = push
             , outputFail = \_ -> return ()
+            , outputWindowless = betweenChunks mq
             }
 
 -- | Whether the rest of a stream's body can go on: waiting while a
 -- streaming body has nothing queued, and 'False' once the stream is closed.
--- While the stream's window is shut, it is the third argument.
+-- While the stream's window is shut and is needed, it is the last argument.
 readyToContinue
     :: STM ()
     -> Stream
-    -> Maybe (TBQueue StreamingChunk)
+    -> Maybe StreamingQ
     -> STM (Maybe Bool)
     -> STM (Maybe Bool)
-readyToContinue stopping Stream{streamState, streamTxFlow} mtbq shut = (Just False <$ stopping) `orElse` do
+readyToContinue stopping Stream{streamState, streamTxFlow} mq shut = (Just False <$ stopping) `orElse` do
     state <- readTVar streamState
     case state of
         Closed{} -> return $ Just False
         _ -> do
-            waitStreaming' mtbq
-            open <- isStreamWindowOpen streamTxFlow
+            waitStreaming' mq
+            open <- (||) <$> isStreamWindowOpen streamTxFlow <*> betweenChunks mq
             if open then return (Just True) else shut
 
 -- | Waiting for one of the above to decide.  Only the peer can open a shut
@@ -137,18 +139,18 @@ syncWithSender' ctx@Context{..} pop lc = loop
                     enqueueOutput outputQ newout
                     loop
 
-newLoopCheck :: Stream -> Maybe (TBQueue StreamingChunk) -> IO LoopCheck
-newLoopCheck strm mtbq =
+newLoopCheck :: Stream -> Maybe StreamingQ -> IO LoopCheck
+newLoopCheck strm mq =
     return $
         LoopCheck
             { lcState = streamState strm
-            , lcTBQ = mtbq
+            , lcQ = mq
             , lcWindow = streamTxFlow strm
             }
 
 data LoopCheck = LoopCheck
     { lcState :: TVar StreamState
-    , lcTBQ :: Maybe (TBQueue StreamingChunk)
+    , lcQ :: Maybe StreamingQ
     , lcWindow :: TVar TxFlow
     }
 
@@ -161,14 +163,14 @@ checkLoop wd stopping LoopCheck{..} = waitToContinue wd $ \shut -> (Just False <
     case state of
         Closed{} -> return $ Just False
         _ -> do
-            waitStreaming' lcTBQ
-            open <- isStreamWindowOpen lcWindow
+            waitStreaming' lcQ
+            open <- (||) <$> isStreamWindowOpen lcWindow <*> betweenChunks lcQ
             if open then return (Just True) else shut
 
-waitStreaming' :: Maybe (TBQueue a) -> STM ()
+waitStreaming' :: Maybe StreamingQ -> STM ()
 waitStreaming' Nothing = return ()
-waitStreaming' (Just tbq) = do
-    isEmpty <- isEmptyTBQueue tbq
+waitStreaming' (Just q) = do
+    isEmpty <- isEmptyTBQueue $ sqChunks q
     check (not isEmpty)
 
 isStreamWindowOpen :: TVar TxFlow -> STM Bool

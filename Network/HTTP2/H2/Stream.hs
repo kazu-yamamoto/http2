@@ -110,10 +110,5 @@ closeAllStreams ovar evar mErr0 = do
 
 ----------------------------------------------------------------
 
-nextForStreaming
-    :: TBQueue StreamingChunk
-    -> DynaNext
-nextForStreaming tbq =
-    let takeQ = atomically $ tryReadTBQueue tbq
-        next = fillStreamBodyGetNext takeQ
-     in next
+nextForStreaming :: StreamingQ -> DynaNext
+nextForStreaming = fillStreamBodyGetNext . takeChunk

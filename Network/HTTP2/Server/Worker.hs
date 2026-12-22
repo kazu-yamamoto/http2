@@ -250,7 +250,7 @@ sendHeaderBody
     -> OutObj
     -> IO ()
 sendHeaderBody Config{..} ctx lc strm OutObj{..} = do
-    (mnext, mtbq) <- case outObjBody of
+    (mnext, mq) <- case outObjBody of
         OutBodyNone -> return (Nothing, Nothing)
         OutBodyFile (FileSpec path fileoff bytecount) -> do
             (pread, sentinel) <- confPositionReadMaker path
@@ -267,7 +267,7 @@ sendHeaderBody Config{..} ctx lc strm OutObj{..} = do
             q <- sendStreaming ctx strm strmbdy
             let next = nextForStreaming q
             return (Just next, Just q)
-    let lc' = lc{lcTBQ = mtbq}
+    let lc' = lc{lcQ = mq}
     syncWithSender ctx strm (OHeader outObjHeaders mnext outObjTrailers) lc'
 
 ----------------------------------------------------------------
@@ -276,11 +276,11 @@ sendStreaming
     :: Context
     -> Stream
     -> (OutBodyIface -> IO ())
-    -> IO (TBQueue StreamingChunk)
+    -> IO StreamingQ
 sendStreaming ctx@Context{..} strm strmbdy = do
-    tbq <- newTBQueueIO 10 -- fixme: hard coding: 10
+    q <- newStreamingQ
     T.forkManaged appThreadManager label $
-        quietOnEnd $ withOutBodyIface ctx strm tbq id strmbdy
-    return tbq
+        quietOnEnd $ withOutBodyIface ctx strm q id strmbdy
+    return q
   where
     label = "H2 response streaming sender for " ++ show (streamNumber strm)

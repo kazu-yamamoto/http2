@@ -207,6 +207,8 @@ data Output = Output
     , outputSync :: Maybe Output -> IO ()
     , outputFail :: E.SomeException -> IO ()
     -- ^ Telling whoever waits on 'outputSync' that the output failed.
+    , outputWindowless :: STM Bool
+    -- ^ Whether it can go on with the window shut: 'betweenChunks'.
     }
 
 data OutputType
@@ -217,6 +219,38 @@ data OutputType
     | OReset (Maybe E.SomeException)
 
 data Sync = Done | Cont Output | Failed E.SomeException
+
+----------------------------------------------------------------
+
+-- | What a streaming body has written and is not sent yet.
+data StreamingQ = StreamingQ
+    { sqChunks :: TBQueue StreamingChunk
+    , sqBetween :: TVar Bool
+    -- ^ Whether nothing is left of the last chunk taken.
+    }
+
+newStreamingQ :: IO StreamingQ
+newStreamingQ =
+    StreamingQ <$> newTBQueueIO 10 {- fixme: hard coding: 10 -} <*> newTVarIO True
+
+-- | Taking a chunk.  A builder may turn out not to fit.
+takeChunk :: StreamingQ -> IO (Maybe StreamingChunk)
+takeChunk StreamingQ{..} = atomically $ do
+    mchunk <- tryReadTBQueue sqChunks
+    writeTVar sqBetween $ case mchunk of
+        Just StreamingBuilder{} -> False
+        _ -> True
+    return mchunk
+
+-- | Whether the next thing to do is to take a chunk, and there is one.  It
+--   may be the end of the body, which needs no window; octets are kept
+--   until there is room.
+betweenChunks :: Maybe StreamingQ -> STM Bool
+betweenChunks Nothing = return False
+betweenChunks (Just StreamingQ{..}) = do
+    between <- readTVar sqBetween
+    isEmpty <- isEmptyTBQueue sqChunks
+    return $ between && not isEmpty
 
 ----------------------------------------------------------------
 

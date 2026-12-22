@@ -845,6 +845,35 @@ spec = do
                 threadDelay 10000
                 timeout 5000000 reuseClosedStream `shouldReturn` Just "GOAWAY ProtocolError"
 
+        it "ends a streaming body with the window used up" $
+            -- END_STREAM without octets, and trailers, are not subject to
+            -- flow control.  They used to wait for WINDOW_UPDATE.
+            withServer runServer $ do
+                threadDelay 10000
+                let window n =
+                        encodeFrame (EncodeInfo defaultFlags 0 Nothing) $
+                            SettingsFrame [(SettingsInitialWindowSize, n)]
+                    get path =
+                        encodeFrame (EncodeInfo (setEndStream $ setEndHeader defaultFlags) 1 Nothing) $
+                            HeadersFrame Nothing $
+                                hpackEncode $
+                                    (":path", path) : filter ((/= ":path") . fst) getRequest
+                    run' win path = do
+                        frames <- rawExchange [window win, get path]
+                        let ours = [(typ, B.length p) | (typ, 1, p) <- frames]
+                        return
+                            ( sum [n | (FrameData, n) <- ours]
+                            , [if typ == FrameData then Left n else Right typ | (typ, n) <- drop (length ours - 1) ours]
+                            )
+                -- The stream's window, the connection's, and both.
+                run' 1000 "/exact/1000" `shouldReturn` (1000, [Left 0])
+                run' 100000 "/exact/65535" `shouldReturn` (65535, [Left 0])
+                run' 65535 "/exact/65535" `shouldReturn` (65535, [Left 0])
+                -- Trailers.
+                run' 1000 "/exact-trailers/1000" `shouldReturn` (1000, [Right FrameHeaders])
+                -- Octets still wait.
+                run' 1000 "/exact/1001" `shouldReturn` (1000, [Left 1000])
+
         it "answers without a body while the connection window is shut" $
             -- HEADERS are not flow-controlled (RFC 9113, section 6.9).  The
             -- sender used to wait for the connection window before taking
@@ -1595,6 +1624,14 @@ server req aux sendResponse = case requestMethod req of
         Just "/push-big" -> do
             let pp = pushPromise "/push-big-pp" responsePushBig 0
             sendResponse responseHello [pp]
+        -- That many octets, and the end a moment later.
+        Just path
+            | Just (n, "") <- B.stripPrefix "/exact/" path >>= C8.readInt ->
+                sendResponse (responseExact n) []
+            | Just (n, "") <- B.stripPrefix "/exact-trailers/" path >>= C8.readInt -> do
+                let maker Nothing = return $ Trailers [("x-end", "1")]
+                    maker _ = return $ NextTrailersMaker maker
+                sendResponse (setResponseTrailersMaker (responseExact n) maker) []
         -- A push for a path of that many octets.
         Just path
             | Just (n, "") <- B.stripPrefix "/push-long/" path >>= C8.readInt ->
@@ -1675,6 +1712,12 @@ responseHello = responseBuilder ok200 header body
 
 earlyHints103 :: Status
 earlyHints103 = mkStatus 103 "Early Hints"
+
+responseExact :: Int -> Response
+responseExact n = responseStreaming ok200 [] $ \write flush -> do
+    write $ byteString $ C8.replicate n 'x'
+    flush
+    threadDelay 50000
 
 -- | Of symbols taking a whole octet, or more, in the Huffman code.
 longPath :: Int -> ByteString
