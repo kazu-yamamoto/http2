@@ -15,6 +15,7 @@ import Network.HTTP2.Frame
 import Network.HTTP2.H2.Context
 import Network.HTTP2.H2.EncodeFrame
 import Network.HTTP2.H2.Queue
+import Network.HTTP2.H2.Settings
 import Network.HTTP2.H2.Types
 
 getStreamWindowSize :: Stream -> IO WindowSize
@@ -95,6 +96,21 @@ informWindowUpdate ctx@Context{controlQ} Stream{streamNumber, streamRxFlow} len 
         let frame = windowUpdateFrame streamNumber $ fromIntegral ws
             cframe = CFrames Nothing [frame]
         enqueueControl controlQ cframe
+
+-- | 'checkRxLimit' for a stream.  Until our SETTINGS are acknowledged, the
+--   peer may go by the default initial window, if ours is smaller (RFC
+--   9113, section 6.9.2).  No octets fit in any window, even a negative one.
+checkStreamRxLimit :: Context -> Stream -> Int -> IO Bool
+checkStreamRxLimit _ _ 0 = return True
+checkStreamRxLimit Context{mySettings, mySettingsAcked} Stream{streamRxFlow} len = do
+    acked <- readIORef mySettingsAcked
+    let extra
+            | acked = 0
+            | otherwise = fromIntegral $ max 0 $ defaultWindowSize - initialWindowSize mySettings
+    atomicModifyIORef' streamRxFlow $ \flow ->
+        let lim = rxfLimit flow
+            (flow', ok) = checkRxLimit (fromIntegral len) flow{rxfLimit = lim + extra}
+         in (flow'{rxfLimit = lim}, ok)
 
 -- | Account for a DATA frame that is being dropped.
 --

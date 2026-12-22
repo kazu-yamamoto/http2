@@ -15,6 +15,7 @@ module Network.HPACK.Table.Dynamic (
     needRestoreTableSize,
     setLimitForEncoding,
     resetLimitForEncoding,
+    setLimitForDecoding,
     setHeaderListSizeLimit,
     getHeaderListSizeLimit,
     insertEntry,
@@ -244,6 +245,13 @@ resetLimitForEncoding :: DynamicTable -> IO ()
 resetLimitForEncoding DynamicTable{..} = do
     let EncodeInfo _ limref = toEncodeInfo codeInfo
     writeIORef limref Nothing
+
+-- | Setting the limit which table size updates from the peer must keep to.
+--   The table itself is left to them.
+setLimitForDecoding :: Size -> DynamicTable -> IO ()
+setLimitForDecoding siz DynamicTable{..} = do
+    let DecodeInfo _ limref = toDecodeInfo codeInfo
+    writeIORef limref siz
 
 ----------------------------------------------------------------
 

@@ -660,6 +660,41 @@ spec = do
                 frames <- rawExchange [openStreamFrame 1, trailers]
                 resets frames `shouldContain` [(FrameRSTStream, 1, ProtocolError)]
 
+        it "applies a smaller initial window once it is acknowledged" $
+            -- RFC 9113, section 6.5.3: a client goes by the default, 65535,
+            -- until it has seen our 1000.
+            withServer runServerTight $ do
+                threadDelay 10000
+                let body n = dataFrame 1 (B.replicate n 0x61)
+                recordExchange [recordRequest "5000", body 5000 True]
+                    `shouldReturn` Just (Right 5000)
+                -- With a negative window, no octets can still be sent.
+                recordExchange [recordRequest "5000", body 5000 False, settingsAck, body 0 True]
+                    `shouldReturn` Just (Right 5000)
+                recordExchange [settingsAck, recordRequest "1000", body 1000 True]
+                    `shouldReturn` Just (Right 1000)
+                frames <- rawExchange [settingsAck, recordRequest "5000", body 5000 True]
+                resets frames `shouldBe` [(FrameGoAway, 0, EnhanceYourCalm)]
+
+        it "applies a smaller header table once it is acknowledged" $
+            withServer runServerTight $ do
+                threadDelay 10000
+                -- :authority goes into the table, and is referred to.
+                let insert = "\x82\x86\x84\x41\9localhost"
+                    refer = "\x82\x86\x84\xbe"
+                    get sid blk =
+                        encodeFrame (EncodeInfo (setEndStream $ setEndHeader defaultFlags) sid Nothing) $
+                            HeadersFrame Nothing blk
+                    answered frames = [sid | (FrameHeaders, sid, _) <- frames]
+                ok <-
+                    rawExchange
+                        [get 1 insert, get 3 refer, settingsAck, get 5 ("\x20" <> insert)]
+                resets ok `shouldBe` []
+                sort (answered ok) `shouldBe` [1, 3, 5]
+                -- A table of 4096 octets again.
+                ng <- rawExchange [settingsAck, get 1 ("\x3f\xe1\x1f" <> insert)]
+                resets ng `shouldBe` [(FrameGoAway, 0, CompressionError)]
+
         it "refuses any other frame within a field block" $
             -- RFC 9113, section 6.10.  Frames on stream 0 used to be let
             -- through.
@@ -1043,6 +1078,24 @@ runServerSmallWindow set = runTCPServerWithSettings set (Just host) port runHTTP
             (allocSimpleConfig s 32768)
             freeSimpleConfig
             (\conf -> run sconf conf server)
+
+-- | Like 'runServer', but with settings below the defaults.
+runServerTight :: ServerSettings -> IO ()
+runServerTight set = runTCPServerWithSettings set (Just host) port $ \s ->
+    E.bracket (allocSimpleConfig s 32768) freeSimpleConfig $ \conf ->
+        run sconf conf server
+  where
+    sconf =
+        defaultServerConfig
+            { settings =
+                (settings defaultServerConfig)
+                    { initialWindowSize = 1000
+                    , headerTableSize = 0
+                    }
+            }
+
+settingsAck :: ByteString
+settingsAck = encodeFrame (EncodeInfo (setAck defaultFlags) 0 Nothing) $ SettingsFrame []
 
 -- | Like 'runServer', but with the connection window left at its initial
 -- 65535 octets.

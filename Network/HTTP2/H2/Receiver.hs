@@ -33,6 +33,7 @@ import Network.HTTP.Semantics.Client.Internal (RequestGivenUp (..))
 import System.IO.Error (ioeGetErrorType)
 
 import Imports hiding (delete, insert)
+import Network.HPACK.Table (setLimitForDecoding)
 import Network.HTTP2.Frame
 import Network.HTTP2.H2.Context
 import Network.HTTP2.H2.EncodeFrame
@@ -490,7 +491,7 @@ getOddStream ctx ftyp streamId Nothing
 type Payload = ByteString
 
 control :: FrameType -> FrameHeader -> Payload -> Context -> IO ()
-control FrameSettings header@FrameHeader{flags, streamId} bs Context{myFirstSettings, controlQ, settingsRate, mySettings, rxFlow} = do
+control FrameSettings header@FrameHeader{flags, streamId} bs ctx@Context{myFirstSettings, controlQ, settingsRate, mySettings, rxFlow} = do
     SettingsFrame peerAlist <- guardIt $ decodeSettingsFrame header bs
     traverse_ E.throwIO $ checkSettingsList peerAlist
     if testAck flags
@@ -498,6 +499,7 @@ control FrameSettings header@FrameHeader{flags, streamId} bs Context{myFirstSett
             when (peerAlist /= []) $
                 E.throwIO $
                     ConnectionErrorIsSent FrameSizeError streamId "ack settings has a body"
+            onSettingsAck ctx
         else do
             -- Settings Flood - CVE-2019-9515
             rate <- getRate settingsRate
@@ -549,6 +551,13 @@ control FrameWindowUpdate header bs ctx = do
 control _ _ _ _ =
     -- must not reach here
     return ()
+
+-- | What the peer sends from here on goes by our settings.  We send
+--   SETTINGS only once, so there is no telling which is acknowledged.
+onSettingsAck :: Context -> IO ()
+onSettingsAck Context{mySettings, mySettingsAcked, decodeDynamicTable} = do
+    writeIORef mySettingsAcked True
+    setLimitForDecoding (headerTableSize mySettings) decodeDynamicTable
 
 ----------------------------------------------------------------
 
@@ -706,8 +715,7 @@ stream
                     streamId
                     "exceeds connection flow-control limit"
         -- FLOW CONTROL: WINDOW_UPDATE: recv: rejecting if over my limit
-        oks <-
-            atomicModifyIORef' streamRxFlow $ checkRxLimit $ fromIntegral payloadLength
+        oks <- checkStreamRxLimit ctx strm payloadLength
         unless oks $
             E.throwIO $
                 ConnectionErrorIsSent

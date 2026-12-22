@@ -160,6 +160,8 @@ data Context = Context
     , -- Settings
       mySettings         :: Settings
     , myFirstSettings    :: IORef Bool
+    , mySettingsAcked    :: IORef Bool
+    -- ^ Until then, the peer goes by the defaults.
     , peerSettings       :: TVar Settings
     , oddStreamTable     :: TVar OddStreamTable
     , evenStreamTable    :: TVar EvenStreamTable
@@ -258,8 +260,8 @@ newContext
     -> Maybe (STM Bool)
     -> IO Context
 newContext roleInfo Config{..} watchdog cacheSiz connRxWS mySettings mdone = do
-    -- My: Use this even if ack has not been received yet.
     myFirstSettings <- newIORef False
+    mySettingsAcked <- newIORef False
     -- Peer: The spec defines max concurrency is infinite unless
     -- SETTINGS_MAX_CONCURRENT_STREAMS is exchanged.
     -- But it is vulnerable, so we set the limitations.
@@ -275,10 +277,13 @@ newContext roleInfo Config{..} watchdog cacheSiz connRxWS mySettings mdone = do
     outputQ           <- newTQueueIO
     outputQStreamID   <- newTVarIO sid0
     controlQ          <- newControlQ
-    -- My SETTINGS_HEADER_TABLE_SIZE
+    -- My SETTINGS_HEADER_TABLE_SIZE.  A smaller one than the default is
+    -- applied once it is acknowledged ('onSettingsAck').
     encodeDynamicTable <- newDynamicTableForEncoding defaultDynamicTableSize
     decodeDynamicTable <-
-        newDynamicTableForDecoding (headerTableSize mySettings) 4096
+        newDynamicTableForDecoding
+            (max defaultDynamicTableSize $ headerTableSize mySettings)
+            4096
     -- Bound the decoded size of a field block: a near-empty field or a
     -- Cookie referenced thousands of times is cheap on the wire but large
     -- once decoded (CVE-2026-49975).  Our own advertised limit is enforced
