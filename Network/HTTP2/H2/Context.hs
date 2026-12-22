@@ -241,6 +241,8 @@ data HeaderContinuation = HeaderContinuation
     , hcBlock :: PartialHeaderBlock
     , hcEndOfStream :: Bool
     -- ^ END_STREAM, from the HEADERS frame that started the block
+    , hcPromised :: Maybe StreamId
+    -- ^ The promised stream, if PUSH_PROMISE started the block
     }
 
 ----------------------------------------------------------------

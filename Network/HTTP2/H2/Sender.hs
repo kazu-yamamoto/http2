@@ -436,39 +436,57 @@ frameSenderWith
             -- Creating a push promise header
             -- Frame id should be associated stream id from the client.
             let sid = streamNumber strm
-            len <- pushPromise pid sid ths off0
-            off <- flushIfNecessary $ off0 + frameHeaderLength + len
+            off <- pushPromise pid sid ths off0 >>= flushIfNecessary
             return (off, Nothing)
         output _ _ _ = undefined -- never reached
 
         ----------------------------------------------------------------
         headerContinue :: StreamId -> TokenHeaderList -> Bool -> Offset -> IO Offset
-        headerContinue sid ths0 endOfStream off0 = do
+        headerContinue sid ths0 endOfStream =
+            fieldBlock FrameHeaders (if endOfStream then setEndStream else id) "" sid ths0
+
+        -- PUSH_PROMISE never has END_STREAM.
+        pushPromise :: StreamId -> StreamId -> TokenHeaderList -> Offset -> IO Offset
+        pushPromise pid sid = fieldBlock FramePushPromise id (bytestring32 $ fromIntegral sid) pid
+
+        -- A frame of the type, which starts with the given octets and goes
+        -- on with the field block, and CONTINUATIONs if it does not fit.
+        fieldBlock
+            :: FrameType
+            -> (FrameFlags -> FrameFlags)
+            -> ByteString
+            -> StreamId
+            -> TokenHeaderList
+            -> Offset
+            -> IO Offset
+        fieldBlock ftyp0 setFlags prefix sid ths0 off0 = do
             buflim <- readIORef outputBufferLimit
-            let offkv = off0 + frameHeaderLength
+            let offpre = off0 + frameHeaderLength
+                offkv = offpre + BS.length prefix
                 bufkv = confWriteBuffer `plusPtr` offkv
                 limkv = buflim - offkv
             -- Most blocks fit where they are going: encode in place, which
-            -- is one HEADERS frame and no copying.
+            -- is one frame and no copying.
             (rest, kvlen) <- hpackEncodeHeader ctx bufkv limkv ths0
             if null rest
                 then do
                     let buf = confWriteBuffer `plusPtr` off0
-                    fillFrameHeader FrameHeaders kvlen sid (getFlag FrameHeaders BS.Lazy.empty) buf
+                        len = BS.length prefix + kvlen
+                    void $ copy (confWriteBuffer `plusPtr` offpre) prefix
+                    fillFrameHeader ftyp0 len sid (getFlag ftyp0 BS.Lazy.empty) buf
                     return $ offkv + kvlen
                 else do
                     -- It did not fit.  What was written is the start of the
                     -- block, and the dynamic table has taken it into
                     -- account, so it is kept; the rest is encoded after it,
                     -- and the whole block then starts in a fresh buffer to
-                    -- avoid emitting a tiny HEADERS frame.
+                    -- avoid emitting a tiny frame.
                     start <- BS.packCStringLen (castPtr bufkv, kvlen)
                     ths1 <- hpackEncodeHeaderRest ctx (buflim - frameHeaderLength) rest
-                    continue off0 (BS.Lazy.fromStrict start <> ths1) FrameHeaders
+                    continue off0 (BS.Lazy.fromChunks [prefix, start] <> ths1) ftyp0
           where
-            eos = if endOfStream then setEndStream else id
             getFlag ft ths =
-                (if ft == FrameHeaders then eos else id) $
+                (if ft == ftyp0 then setFlags else id) $
                     if BS.Lazy.null ths then setEndHeader defaultFlags else defaultFlags
 
             continue :: Offset -> BS.Lazy.ByteString -> FrameType -> IO Offset
@@ -577,22 +595,6 @@ frameSenderWith
                         flushN off'
                         return (0, Just out')
                     else return (off', Just out')
-
-        ----------------------------------------------------------------
-        pushPromise :: StreamId -> StreamId -> TokenHeaderList -> Offset -> IO Int
-        pushPromise pid sid ths off = do
-            let offsid = off + frameHeaderLength -- checkme
-                bufsid = confWriteBuffer `plusPtr` offsid
-            poke32 (fromIntegral sid) bufsid 0
-            let offkv = offsid + 4
-                bufkv = confWriteBuffer `plusPtr` offkv
-                limkv = confBufferSize - offkv
-            (_, kvlen) <- hpackEncodeHeader ctx bufkv limkv ths
-            let flag = setEndHeader defaultFlags -- No EndStream flag
-                buf = confWriteBuffer `plusPtr` off
-                len = kvlen + 4
-            fillFrameHeader FramePushPromise len pid flag buf
-            return len
 
         ----------------------------------------------------------------
         {-# INLINE fillFrameHeader #-}

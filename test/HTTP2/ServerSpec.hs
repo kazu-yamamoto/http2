@@ -819,6 +819,32 @@ spec = do
                 threadDelay 10000
                 timeout 5000000 shutWindow `shouldReturn` Just (Just "HEADERS 3, then DATA 1")
 
+        it "splits a PUSH_PROMISE larger than a frame" $
+            -- 20000 octets used to go out in a frame larger than the peer
+            -- takes, and 45000 without what did not fit in the buffer.
+            withServer runServer $ do
+                threadDelay 10000
+                forM_ [10, 20000, 45000] $ \n -> do
+                    Just (fs, blk) <- timeout 5000000 $ promiseFor n
+                    map fst fs
+                        `shouldBe` take (length fs) (FramePushPromise : repeat FrameContinuation)
+                    filter ((> 16384) . snd) fs `shouldBe` []
+                    hdr <- withDynamicTableForDecoding 4096 4096 $ \tbl -> decodeHeader tbl blk
+                    lookup ":path" hdr `shouldBe` Just (longPath n)
+
+        it "pushes for a request larger than a frame" $
+            -- The requests after it check that the HPACK tables agree.
+            withServer runServer $ do
+                threadDelay 10000
+                let client :: C.Client [Maybe ByteString]
+                    client sendRequest _aux =
+                        forM ["/push-long/45000", longPath 45000, "/push", "/push-pp"] $ \path ->
+                            sendRequest (C.requestNoBody methodGet path []) $ \rsp -> do
+                                C.responseStatus rsp `shouldBe` Just ok200
+                                return $ getFieldValue (toToken "x-push") $ snd $ C.responseHeaders rsp
+                timeout 5000000 (runClientOnce client)
+                    `shouldReturn` Just [Nothing, Just "True", Nothing, Just "True"]
+
         it "sends a PUSH_PROMISE before the response that carries it" $
             -- /push answers with a push of /push-pp, so a request for
             -- /push-pp after it is served from the push.  The server used to
@@ -1516,6 +1542,10 @@ server req aux sendResponse = case requestMethod req of
         Just "/push-big" -> do
             let pp = pushPromise "/push-big-pp" responsePushBig 0
             sendResponse responseHello [pp]
+        -- A push for a path of that many octets.
+        Just path
+            | Just (n, "") <- B.stripPrefix "/push-long/" path >>= C8.readInt ->
+                sendResponse responseHello [pushPromise (longPath n) responsePP 0]
         _ -> sendResponse response404 []
     -- A handler pushing whatever it is asked: nothing to promise with.
     Just "CONNECT" -> do
@@ -1592,6 +1622,10 @@ responseHello = responseBuilder ok200 header body
 
 earlyHints103 :: Status
 earlyHints103 = mkStatus 103 "Early Hints"
+
+-- | Of symbols taking a whole octet, or more, in the Huffman code.
+longPath :: Int -> ByteString
+longPath n = "/" <> C8.replicate (n - 1) '&'
 
 responsePushBig :: Response
 responsePushBig = responseBuilder ok200 [] $ byteString $ C8.replicate 20000 'p'
@@ -2185,6 +2219,37 @@ refusedData = runTCPClient host port $ \s -> do
                 | streamId fh == 3 -> return $ Just (n, C8.unpack p)
             Just (FrameGoAway, _, _) -> return Nothing
             Just _ -> answer s n
+
+-- | The PUSH_PROMISE for a path of that many octets, and its CONTINUATIONs:
+-- their types and payload lengths, and the field block.
+promiseFor :: Int -> IO ([(FrameType, Int)], ByteString)
+promiseFor n = runTCPClient host port $ \s -> do
+    sendAll s connectionPreface
+    sendAll s $ encodeFrame (EncodeInfo defaultFlags 0 Nothing) $ SettingsFrame []
+    sendAll s $
+        encodeFrame (EncodeInfo (setEndStream $ setEndHeader defaultFlags) 1 Nothing) $
+            HeadersFrame Nothing $
+                hpackEncode $
+                    (":path", "/push-long/" <> C8.pack (show n))
+                        : filter ((/= ":path") . fst) getRequest
+    awaitPromise s
+  where
+    awaitPromise s = do
+        mf <- recvFrame s
+        case mf of
+            Just (FramePushPromise, fh, p) -> block s fh FramePushPromise (B.drop 4 p) []
+            Just _ -> awaitPromise s
+            Nothing -> return ([], "")
+    block s fh ftyp frag acc
+        | testEndHeader (flags fh) = return (map fst acc', B.concat $ map snd acc')
+        | otherwise = do
+            mf <- recvFrame s
+            case mf of
+                Just (ftyp', fh', p) -> block s fh' ftyp' p ((entry, frag) : acc)
+                Nothing -> return ([], "")
+      where
+        entry = (ftyp, payloadLength fh)
+        acc' = reverse $ (entry, frag) : acc
 
 -- | A request for /push, which comes with a push, from a peer that has
 -- announced room for no streams of the server's.  What the server answers
