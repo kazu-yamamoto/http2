@@ -246,19 +246,18 @@ frameSenderWith
                 Just peerAlist -> do
                     -- Peer SETTINGS_INITIAL_WINDOW_SIZE
                     updatePeerSettings ctx peerAlist
-                    -- Peer SETTINGS_MAX_FRAME_SIZE
-                    case lookup SettingsMaxFrameSize peerAlist of
-                        Nothing -> return ()
-                        Just payloadLen -> do
-                            let dlim = payloadLen + frameHeaderLength
-                                buflim
-                                    | confBufferSize >= dlim = dlim
-                                    | otherwise = confBufferSize
-                            writeIORef outputBufferLimit buflim
-                    -- Peer SETTINGS_HEADER_TABLE_SIZE
-                    case lookup SettingsTokenHeaderTableSize peerAlist of
-                        Nothing -> return ()
-                        Just siz -> setLimitForEncoding siz encodeDynamicTable
+                    -- In order: the last of a setting given twice stands.
+                    mapM_ applySetting peerAlist
+
+        applySetting :: (SettingsKey, SettingsValue) -> IO ()
+        -- Peer SETTINGS_MAX_FRAME_SIZE
+        applySetting (SettingsMaxFrameSize, payloadLen) =
+            writeIORef outputBufferLimit $
+                min confBufferSize (payloadLen + frameHeaderLength)
+        -- Peer SETTINGS_HEADER_TABLE_SIZE
+        applySetting (SettingsTokenHeaderTableSize, siz) =
+            setLimitForEncoding siz encodeDynamicTable
+        applySetting _ = return ()
 
         ----------------------------------------------------------------
         -- INVARIANT

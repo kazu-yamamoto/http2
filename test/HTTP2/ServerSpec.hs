@@ -706,6 +706,60 @@ spec = do
                         `shouldBe` (name, [(FrameGoAway, 0, ProtocolError)])
                     [() | (FramePing, _, _) <- frames] `shouldBe` []
 
+        it "accepts an empty HEADERS and CONTINUATION" $
+            withServer runServer $ do
+                threadDelay 10000
+                let headers =
+                        encodeFrame (EncodeInfo (setEndStream defaultFlags) 1 Nothing) $
+                            HeadersFrame Nothing ""
+                    -- Without END_STREAM: it used to be forgotten.
+                    open = encodeFrame (EncodeInfo defaultFlags 1 Nothing) $ HeadersFrame Nothing ""
+                    continuation =
+                        encodeFrame (EncodeInfo (setEndHeader defaultFlags) 1 Nothing) $
+                            ContinuationFrame $
+                                hpackEncode getRequest
+                    end = encodeFrame (EncodeInfo (setEndStream defaultFlags) 1 Nothing) $ DataFrame ""
+                    answered out = do
+                        frames <- rawExchange out
+                        resets frames `shouldBe` []
+                        [() | (FrameHeaders, 1, _) <- frames] `shouldBe` [()]
+                answered [headers, continuation]
+                answered [open, continuation, end]
+
+        it "ignores unknown frames on any stream" $
+            withServer runServer $ do
+                threadDelay 10000
+                let get =
+                        encodeFrame (EncodeInfo (setEndStream $ setEndHeader defaultFlags) 1 Nothing) $
+                            HeadersFrame Nothing $
+                                hpackEncode getRequest
+                    unknown len sid =
+                        B.pack [0, fromIntegral (len `div` 256), fromIntegral (len `mod` 256), 0xfa, 0xff, 0, 0, 0, sid]
+                            <> B.replicate len 0
+                frames <- rawExchange [unknown 5 0, unknown 5 2, unknown 16384 3, get]
+                resets frames `shouldBe` []
+                [() | (FrameHeaders, 1, _) <- frames] `shouldBe` [()]
+                -- Larger than SETTINGS_MAX_FRAME_SIZE.
+                frames' <- rawExchange [unknown 16385 2]
+                resets frames' `shouldBe` [(FrameGoAway, 0, FrameSizeError)]
+
+        it "goes by the last of a setting given twice" $
+            withServer runServer $ do
+                threadDelay 10000
+                let settings =
+                        encodeFrame (EncodeInfo defaultFlags 0 Nothing) $
+                            SettingsFrame
+                                [ (SettingsTokenHeaderTableSize, 4096)
+                                , (SettingsTokenHeaderTableSize, 0)
+                                ]
+                    get =
+                        encodeFrame (EncodeInfo (setEndStream $ setEndHeader defaultFlags) 1 Nothing) $
+                            HeadersFrame Nothing $
+                                hpackEncode getRequest
+                frames <- rawExchange [settings, get]
+                -- The block starts with a table size update to 0.
+                [B.take 1 blk | (FrameHeaders, 1, blk) <- frames] `shouldBe` ["\x20"]
+
         it "accepts a field block in HEADERS and CONTINUATION" $
             withServer runServer $ do
                 threadDelay 10000
@@ -995,6 +1049,8 @@ spec = do
                 runAttack rapidSettings `shouldThrow` connectionError "too many settings"
                 runAttack rapidPing `shouldThrow` connectionError "too many ping"
                 runAttack rapidEmptyHeader
+                    `shouldThrow` connectionError "continuation frame must follow"
+                runAttack rapidEmptyBlock
                     `shouldThrow` connectionError "too many empty headers"
                 runAttack rapidEmptyData `shouldThrow` connectionError "too many empty data"
                 runAttack rapidRst `shouldThrow` connectionError "too many rst_stream"
@@ -2029,6 +2085,18 @@ rapidEmptyHeader C.ClientIO{..} = do
     cioWriteBytes bs
     cioWriteBytes bs
     cioWriteBytes bs
+
+-- | Each completed by a CONTINUATION, as it has to be.
+rapidEmptyBlock :: C.ClientIO -> IO ()
+rapidEmptyBlock C.ClientIO{..} = replicateM_ 9 $ do
+    (sid, _) <- cioCreateStream
+    cioWriteBytes $
+        encodeFrame (EncodeInfo defaultFlags sid Nothing) $
+            HeadersFrame Nothing ""
+    cioWriteBytes $
+        encodeFrame (EncodeInfo (setEndHeader defaultFlags) sid Nothing) $
+            ContinuationFrame $
+                hpackEncode getRequest
 
 rapidEmptyData :: C.ClientIO -> IO ()
 rapidEmptyData C.ClientIO{..} = do

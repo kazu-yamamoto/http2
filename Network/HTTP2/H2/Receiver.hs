@@ -116,6 +116,12 @@ checkContinued Context{continued} (ftyp, FrameHeader{streamId}) = do
         _ -> return ()
 
 processFrame :: Context -> Config -> (FrameType, FrameHeader) -> IO ()
+-- Unknown frames are ignored on any stream (RFC 9113, section 5.5), as long
+-- as they are not too large.
+processFrame ctx conf (ftyp, FrameHeader{payloadLength, streamId})
+    | ftyp > maxFrameType = do
+        checkFrameLength ctx streamId payloadLength
+        void $ readPayload ctx conf payloadLength
 processFrame ctx _conf (fid, FrameHeader{streamId})
     | isServer ctx
         && isServerInitiated streamId
@@ -126,25 +132,24 @@ processFrame ctx _conf (FramePushPromise, FrameHeader{streamId})
     | isServer ctx =
         E.throwIO $
             ConnectionErrorIsSent ProtocolError streamId "push promise is not allowed"
-processFrame ctx conf (ftyp, FrameHeader{payloadLength})
-    | ftyp > maxFrameType =
-        -- ignoring unknown frame
-        void $ readPayload ctx conf payloadLength
 processFrame ctx@Context{..} conf typhdr@(ftyp, header) = do
     -- My SETTINGS_MAX_FRAME_SIZE
     -- My SETTINGS_ENABLE_PUSH
     case checkFrameHeader typhdr of
         Left (FrameDecodeError ec sid msg) -> E.throwIO $ ConnectionErrorIsSent ec sid msg
         Right _ -> do
-            let Settings{maxFrameSize, enablePush} = mySettings
-                sid = streamId header
-            when (payloadLength header > maxFrameSize) $
-                E.throwIO $
-                    ConnectionErrorIsSent FrameSizeError sid "exceeds maximum frame size"
-            when (not enablePush && ftyp == FramePushPromise) $
+            let sid = streamId header
+            checkFrameLength ctx sid $ payloadLength header
+            when (not (enablePush mySettings) && ftyp == FramePushPromise) $
                 E.throwIO $
                     ConnectionErrorIsSent ProtocolError sid "push not enabled"
             controlOrStream ctx conf ftyp header
+
+checkFrameLength :: Context -> StreamId -> Int -> IO ()
+checkFrameLength Context{mySettings} sid len =
+    when (len > maxFrameSize mySettings) $
+        E.throwIO $
+            ConnectionErrorIsSent FrameSizeError sid "exceeds maximum frame size"
 
 ----------------------------------------------------------------
 
@@ -657,26 +662,22 @@ stream FrameHeaders header@FrameHeader{flags, streamId} bs ctx s@(Open hcl JustO
     HeadersFrame mp frag <- guardIt $ decodeHeadersFrame header bs
     let endOfStream = testEndStream flags
         endOfHeader = testEndHeader flags
-    if frag == "" && not endOfStream && not endOfHeader
+    when (frag == "" && not endOfStream && not endOfHeader) $ do
+        -- Empty Frame Flooding - CVE-2019-9518
+        rate <- getRate $ emptyFrameRate ctx
+        when (rate > emptyFrameRateLimit (mySettings ctx)) $
+            E.throwIO $
+                ConnectionErrorIsSent EnhanceYourCalm streamId "too many empty headers"
+    case mp of
+        Nothing -> return ()
+        Just p -> checkPriority p streamNumber
+    if endOfHeader
         then do
-            -- Empty Frame Flooding - CVE-2019-9518
-            rate <- getRate $ emptyFrameRate ctx
-            if rate > emptyFrameRateLimit (mySettings ctx)
-                then
-                    E.throwIO $
-                        ConnectionErrorIsSent EnhanceYourCalm streamId "too many empty headers"
-                else return s
+            tbl <- hpackDecodeHeader frag streamId ctx
+            onResponseHeaders ctx streamId hcl endOfStream tbl
         else do
-            case mp of
-                Nothing -> return ()
-                Just p -> checkPriority p streamNumber
-            if endOfHeader
-                then do
-                    tbl <- hpackDecodeHeader frag streamId ctx
-                    onResponseHeaders ctx streamId hcl endOfStream tbl
-                else do
-                    startHeaderBlock ctx streamId endOfStream Nothing frag
-                    return s
+            startHeaderBlock ctx streamId endOfStream Nothing frag
+            return s
 
 -- Transition (stream2)
 stream FrameHeaders header@FrameHeader{flags, streamId} bs ctx s@(Open _ (Body q mcl bodyLength tlr)) strm = do
