@@ -28,8 +28,7 @@ module Network.HTTP2.H2.StreamTable (
     waitIncEven,
     isEvenClosed,
     insertEvenCache,
-    deleteEvenCache,
-    lookupEvenCache,
+    takeEvenCache,
     getEvenStreams,
 ) where
 
@@ -216,13 +215,16 @@ insertEvenCache var method path strm@Stream{..} = do
             , evenCache = LRUCache.insert (method, path) strm evenCache
             }
 
-deleteEvenCache :: TVar EvenStreamTable -> Method -> ByteString -> IO ()
-deleteEvenCache var m path = atomically $ modifyTVar var $ \st@EvenStreamTable{..} ->
-    st{evenCache = LRUCache.delete (m, path) evenCache}
-
-lookupEvenCache
-    :: TVar EvenStreamTable -> Method -> ByteString -> IO (Maybe Stream)
-lookupEvenCache var m path = LRUCache.lookup (m, path) . evenCache <$> readTVarIO var
+-- | Taking a pushed stream out of the cache: two requests at once must not
+--   get the same one.
+takeEvenCache
+    :: TVar EvenStreamTable -> Method -> ByteString -> STM (Maybe Stream)
+takeEvenCache var m path = do
+    st@EvenStreamTable{..} <- readTVar var
+    let mstrm = LRUCache.lookup (m, path) evenCache
+    when (isJust mstrm) $
+        writeTVar var st{evenCache = LRUCache.delete (m, path) evenCache}
+    return mstrm
 
 getEvenStreams :: TVar EvenStreamTable -> STM (IntMap Stream)
 getEvenStreams var = evenTable <$> readTVar var

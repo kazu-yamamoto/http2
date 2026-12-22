@@ -334,10 +334,9 @@ makeStream ctx@Context{..} scheme auth (Request req) = do
     let hdr0 = outObjHeaders req
         method = fromMaybe (error "makeStream:method") $ lookup ":method" hdr0
         path = fromMaybe (error "makeStream:path") $ lookup ":path" hdr0
-    mstrm0 <- lookupEvenCache evenStreamTable method path
+    mstrm0 <- atomically $ takeEvenCache evenStreamTable method path
     case mstrm0 of
         Just strm0 -> do
-            deleteEvenCache evenStreamTable method path
             atomically $ writeTVar (streamGiveUp strm0) $ outObjGiveUp req
             return (strm0, Nothing)
         Nothing -> do
