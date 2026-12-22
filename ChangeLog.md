@@ -26,6 +26,8 @@
   [#289](https://github.com/kazu-yamamoto/http2/pull/289)
 * Give up waiting for a pushed response as well
   [#290](https://github.com/kazu-yamamoto/http2/pull/290)
+* Accept unusual but valid frames from the peer
+  [#291](https://github.com/kazu-yamamoto/http2/pull/291)
 
 ## 5.5.0
 
