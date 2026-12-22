@@ -5,6 +5,7 @@ module Network.HTTP2.H2.HPACK (
     hpackEncodeHeader,
     hpackEncodeHeaderRest,
     hpackDecodeHeader,
+    hpackDecodePromise,
     hpackDecodeTrailer,
     hpackDiscardHeader,
     just,
@@ -13,8 +14,10 @@ module Network.HTTP2.H2.HPACK (
 
 import qualified Control.Exception as E
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as C8
 import Data.ByteString.Internal (create)
 import qualified Data.ByteString.Lazy as BS.Lazy
+import Data.Char (isDigit)
 import Foreign.Marshal.Alloc (free, mallocBytes)
 import Foreign.Marshal.Utils (copyBytes)
 import Network.ByteOrder
@@ -44,9 +47,9 @@ headersToBeRemoved :: [HeaderName]
 headersToBeRemoved =
     [ hConnection
     , "Transfer-Encoding"
-    -- Keep-Alive
-    -- Proxy-Connection
-    -- Upgrade
+    , "Keep-Alive"
+    , "Proxy-Connection"
+    , "Upgrade"
     ]
 
 ----------------------------------------------------------------
@@ -99,17 +102,39 @@ hpackEncodeHeaderRest ctx = go []
 
 ----------------------------------------------------------------
 
+-- | A request on a server and a response on a client.
 hpackDecodeHeader
     :: HeaderBlockFragment -> StreamId -> Context -> IO TokenHeaderTable
-hpackDecodeHeader hdrblk sid ctx = do
-    tbl@(_, vt) <- hpackDecode "illegal header" hdrblk sid ctx
-    if isClient ctx || checkRequestHeader vt
-        then return tbl
-        else E.throwIO $ StreamErrorIsSent ProtocolError sid "illegal header"
+hpackDecodeHeader hdrblk sid ctx = hpackDecodeValid "illegal header" valid hdrblk sid ctx
+  where
+    valid
+        | isClient ctx = checkResponseHeader
+        | otherwise = checkRequestHeader
+
+-- | The request in a PUSH_PROMISE.
+hpackDecodePromise
+    :: HeaderBlockFragment -> StreamId -> Context -> IO TokenHeaderTable
+hpackDecodePromise = hpackDecodeValid "illegal promise" checkRequestHeader
 
 hpackDecodeTrailer
     :: HeaderBlockFragment -> StreamId -> Context -> IO TokenHeaderTable
-hpackDecodeTrailer = hpackDecode "illegal trailer"
+hpackDecodeTrailer = hpackDecodeValid "illegal trailer" checkTrailer
+
+-- | Decode a field block, and refuse a malformed message with a stream
+--   error (RFC 9113, section 8.1.1).
+hpackDecodeValid
+    :: ReasonPhrase
+    -> (TokenHeaderTable -> Bool)
+    -> HeaderBlockFragment
+    -> StreamId
+    -> Context
+    -> IO TokenHeaderTable
+hpackDecodeValid illegal valid hdrblk sid ctx = do
+    tbl <- hpackDecode illegal hdrblk sid ctx
+    unless (valid tbl) $
+        E.throwIO $
+            StreamErrorIsSent ProtocolError sid illegal
+    return tbl
 
 -- | Decode a field block for a stream we no longer have, and discard the result
 --
@@ -160,13 +185,13 @@ hpackDecode illegal hdrblk sid Context{..} =
         let msg = fromString $ show e
         E.throwIO $ ConnectionErrorIsSent CompressionError sid msg
 
-{-# INLINE checkRequestHeader #-}
-checkRequestHeader :: ValueTable -> Bool
-checkRequestHeader reqvt
+checkRequestHeader :: TokenHeaderTable -> Bool
+checkRequestHeader (ths, reqvt)
     | isJust mStatus = False
     | isNothing mMethod = False
-    | isJust mConnection = False
-    | just mTE (/= "trailers") = False
+    | not (all checkField ths) = False
+    | not (all visible [mMethod, mScheme, mPath, mAuthority]) = False
+    | not (checkContentLength ths) = False
     -- RFC 9113 Section 8.5: :authority only, no :scheme nor :path.
     | mMethod == Just "CONNECT" =
         isNothing mPath
@@ -182,10 +207,63 @@ checkRequestHeader reqvt
     mScheme = getFieldValue tokenScheme reqvt
     mPath = getFieldValue tokenPath reqvt
     mMethod = getFieldValue tokenMethod reqvt
-    mConnection = getFieldValue tokenConnection reqvt
-    mTE = getFieldValue tokenTE reqvt
     mAuthority = getFieldValue tokenAuthority reqvt
     mHost = getFieldValue tokenHost reqvt
+    -- No spaces or controls in the parts of a request line, which they
+    -- would break up in HTTP/1.1.
+    visible = maybe True $ BS.all $ \w -> w > 0x20 && w /= 0x7f
+
+-- | The pseudo-header fields of a request.  The decoder leaves
+--   pseudo-header fields in the 'ValueTable' only.
+requestPseudos :: [Token]
+requestPseudos = [tokenMethod, tokenScheme, tokenPath, tokenAuthority]
+
+hasAny :: ValueTable -> [Token] -> Bool
+hasAny vt = any $ \t -> isJust $ getFieldValue t vt
+
+-- | :status is the only pseudo-header field of a response, and a must
+--   (RFC 9113, section 8.3.2).
+checkResponseHeader :: TokenHeaderTable -> Bool
+checkResponseHeader (ths, vt) =
+    maybe False isStatus (getFieldValue tokenStatus vt)
+        && not (vt `hasAny` requestPseudos)
+        && all checkField ths
+        && checkContentLength ths
+  where
+    isStatus v = BS.length v == 3 && C8.all isDigit v
+
+-- | No pseudo-header fields in trailers (RFC 9113, section 8.1).
+checkTrailer :: TokenHeaderTable -> Bool
+checkTrailer (ths, vt) =
+    not (vt `hasAny` (tokenStatus : requestPseudos)) && all checkField ths
+
+-- | What RFC 9113 asks of a regular field: a valid name and value (section
+--   8.2.1), and not a connection-specific one (section 8.2.2).
+checkField :: TokenHeader -> Bool
+checkField (t, v)
+    | BS.any isForbidden v = False
+    | t == tokenTE = v == "trailers"
+    | t == tokenConnection || t == tokenTransferEncoding = False
+    -- Only a name out of the static table can be a bad one.
+    | isMaxTokenIx (tokenIx t) =
+        BS.all isNameOctet name && name `notElem` connectionSpecific
+    | otherwise = True
+  where
+    name = tokenFoldedKey t
+    isForbidden w = w == 0x00 || w == 0x0a || w == 0x0d
+    -- Upper-case letters are refused by the decoder.
+    isNameOctet w = w > 0x20 && w < 0x7f && w /= 0x3a
+    connectionSpecific = ["keep-alive", "proxy-connection", "upgrade"]
+
+-- | Every Content-Length is a number, and the same one.
+checkContentLength :: TokenHeaderList -> Bool
+checkContentLength ths = case [v | (t, v) <- ths, t == tokenContentLength] of
+    [] -> True
+    v : vs -> isLength v && all (== v) vs
+  where
+    isLength v = case C8.readInteger v of
+        Just (n, "") -> C8.all isDigit v && n <= toInteger (maxBound :: Int)
+        _ -> False
 
 checkAuth :: Maybe ByteString -> Maybe ByteString -> Bool
 checkAuth Nothing Nothing = False

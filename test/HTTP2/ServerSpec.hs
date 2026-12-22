@@ -635,6 +635,29 @@ spec = do
                 timeout 5000000 malformedRequest
                     `shouldReturn` Just ["RST_STREAM 1 ProtocolError", "HEADERS 3"]
 
+        it "resets requests with fields RFC 9113 does not allow" $
+            withServer runServer $ do
+                threadDelay 10000
+                forM_ badRequests $ \bad -> do
+                    r <- timeout 5000000 $ malformedRequestWith bad
+                    (bad, r) `shouldBe` (bad, Just ["RST_STREAM 1 ProtocolError", "HEADERS 3"])
+
+        it "accepts te: trailers and a repeated content-length" $
+            withServer runServer $ do
+                threadDelay 10000
+                let good = getRequest ++ [("te", "trailers"), ("content-length", "0"), ("content-length", "0")]
+                timeout 5000000 (malformedRequestWith good) `shouldReturn` Just ["HEADERS 3"]
+
+        it "resets a request with a pseudo-header field in its trailers" $
+            withServer runServer $ do
+                threadDelay 10000
+                let trailers =
+                        encodeFrame (EncodeInfo (setEndStream $ setEndHeader defaultFlags) 1 Nothing) $
+                            HeadersFrame Nothing $
+                                hpackEncode [(":path", "/")]
+                frames <- rawExchange [openStreamFrame 1, trailers]
+                resets frames `shouldContain` [(FrameRSTStream, 1, ProtocolError)]
+
         it "resets a CONNECT request without :authority" $
             withServer runServer $ do
                 threadDelay 10000
@@ -2113,6 +2136,38 @@ getRequest =
     , (":path", "/")
     , (":method", "GET")
     ]
+
+badRequests :: [[(ByteString, ByteString)]]
+badRequests =
+    map
+        (\kv -> getRequest ++ [kv])
+        [ ("connection", "close")
+        , ("transfer-encoding", "chunked")
+        , ("keep-alive", "timeout=5")
+        , ("proxy-connection", "keep-alive")
+        , ("upgrade", "h2c")
+        , ("te", "gzip")
+        , ("x-value", "a\r\nb: c")
+        , ("x-value", "a\nb")
+        , ("x-value", "a\0b")
+        , ("x: y", "a")
+        , ("x y", "a")
+        , ("x\r\ny", "a")
+        , ("content-length", "abc")
+        , ("content-length", "0abc")
+        , ("content-length", "-0")
+        , ("content-length", "+0")
+        , ("content-length", "")
+        , ("content-length", "99999999999999999999")
+        ]
+        ++ [ getRequest ++ [("te", "gzip"), ("te", "trailers")]
+           , getRequest ++ [("content-length", "1"), ("content-length", "0")]
+           , with ":path" "/ HTTP/1.1\r\nx: y"
+           , with ":path" "/a b"
+           , with ":method" "GET /a"
+           ]
+  where
+    with k v = [(k', if k' == k then v else v') | (k', v') <- getRequest]
 
 -- | Stream 1 with the given fields, then a valid request on stream 3.
 malformedRequestWith :: [(ByteString, ByteString)] -> IO [String]

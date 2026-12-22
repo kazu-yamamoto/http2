@@ -567,7 +567,7 @@ push header@FrameHeader{streamId} bs ctx = do
                 "wrong header fragment for push promise"
     -- A malformed promised request is an error on the promised stream,
     -- which 'resetPromised' resets.
-    (_, vt) <- hpackDecodeHeader frag streamId ctx `E.catch` onPromised sid
+    (_, vt) <- hpackDecodePromise frag streamId ctx `E.catch` onPromised sid
     let ClientInfo{..} = toClientInfo $ roleInfo ctx
     when
         ( getFieldValue tokenAuthority vt == Just (UTF8.fromString authority)
