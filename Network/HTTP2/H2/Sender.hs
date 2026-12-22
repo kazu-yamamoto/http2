@@ -174,12 +174,26 @@ frameSenderWith
         -- the buffer are filled.
         flushN :: Offset -> IO ()
         flushN 0 = return ()
-        flushN n = sending (watchdog ctx) $ unsafeBufferIO confWriteBuffer n $ \bs ->
-            -- Given up on once the connection has timed out: closed with
-            -- GOAWAY like any other timeout.  A failure here ends the
-            -- connection, not a stream: 'handler' lets it through.
-            sendFailed (send bs)
-                >>= either (\_ -> E.throwIO $ SendFailed $ E.toException ConnectionIsTimeout) return
+        flushN n = unsafeBufferIO confWriteBuffer n sendNow
+
+        sendNow :: ByteString -> IO ()
+        sendNow bs =
+            sending (watchdog ctx) $
+                -- Given up on once the connection has timed out: closed with
+                -- GOAWAY like any other timeout.  A failure here ends the
+                -- connection, not a stream: 'handler' lets it through.
+                sendFailed (send bs)
+                    >>= either (\_ -> E.throwIO $ SendFailed $ E.toException ConnectionIsTimeout) return
+
+        -- In pieces no longer than the buffer: the watchdog counts a write
+        -- as progress when it returns.
+        sendPieces :: ByteString -> IO ()
+        sendPieces bs
+            | BS.null bs = return ()
+            | otherwise = do
+                let (piece, rest) = BS.splitAt confBufferSize bs
+                sendNow piece
+                sendPieces rest
 
         flushIfNecessary :: Offset -> IO Offset
         flushIfNecessary off = do
@@ -224,9 +238,12 @@ frameSenderWith
         -- called with off == 0
         control :: Control -> IO ()
         control (CFrames ms xs) = do
-            buf <- copyAll xs confWriteBuffer
-            let off = buf `minusPtr` confWriteBuffer
-            flushN off
+            -- 'cioWriteBytes' takes octets of any length.
+            if sum (map BS.length xs) > confBufferSize
+                then mapM_ sendPieces xs
+                else do
+                    buf <- copyAll xs confWriteBuffer
+                    flushN $ buf `minusPtr` confWriteBuffer
             case ms of
                 Nothing -> return ()
                 Just peerAlist -> do
