@@ -167,7 +167,7 @@ pushStream conf ctx@Context{..} pstrm reqvt pps0
     -- Nothing to promise with, as for CONNECT which has no :scheme.
     | isNothing mScheme || isNothing mAuth = return Nothing
     | otherwise = do
-        pushable <- enablePush <$> readIORef peerSettings
+        pushable <- enablePush <$> readTVarIO peerSettings
         if pushable
             then do
                 tvar <- newTVarIO 0

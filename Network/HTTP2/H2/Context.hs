@@ -160,7 +160,7 @@ data Context = Context
     , -- Settings
       mySettings         :: Settings
     , myFirstSettings    :: IORef Bool
-    , peerSettings       :: IORef Settings
+    , peerSettings       :: TVar Settings
     , oddStreamTable     :: TVar OddStreamTable
     , evenStreamTable    :: TVar EvenStreamTable
     , continued          :: IORef (Maybe HeaderContinuation)
@@ -262,7 +262,7 @@ newContext roleInfo Config{..} watchdog cacheSiz connRxWS mySettings mdone = do
     -- SETTINGS_MAX_CONCURRENT_STREAMS is exchanged.
     -- But it is vulnerable, so we set the limitations.
     peerSettings <-
-        newIORef baseSettings{maxConcurrentStreams = Just defaultMaxStreams}
+        newTVarIO baseSettings{maxConcurrentStreams = Just defaultMaxStreams}
     oddStreamTable    <- newTVarIO emptyOddStreamTable
     evenStreamTable   <- newTVarIO (emptyEvenStreamTable cacheSiz)
     continued         <- newIORef Nothing
@@ -552,24 +552,36 @@ resetByMeLimit = 1000
 -- has to be decoded before it can be refused; 'checkOddConcurrency' does the
 -- refusing once that has happened.
 openOddStreamCheck :: Context -> StreamId -> FrameType -> IO Stream
-openOddStreamCheck ctx@Context{oddStreamTable, peerSettings, mySettings} sid ftyp = do
-    txws <- initialWindowSize <$> readIORef peerSettings
-    let rxws = initialWindowSize mySettings
-    newstrm <- newOddStream sid txws rxws
+openOddStreamCheck ctx@Context{oddStreamTable, mySettings} sid ftyp = do
+    newstrm <- newOddStream sid $ initialWindowSize mySettings
     when (ftyp == FrameHeaders || ftyp == FramePushPromise) $ opened ctx newstrm
-    insertOdd oddStreamTable sid newstrm
+    withPeerWindow ctx newstrm $ insertOdd oddStreamTable sid newstrm
     return newstrm
 
 -- Client
 openEvenStreamCacheCheck :: Context -> StreamId -> Method -> ByteString -> IO ()
-openEvenStreamCacheCheck Context{evenStreamTable, peerSettings, mySettings} sid method path = do
+openEvenStreamCacheCheck ctx@Context{evenStreamTable, mySettings} sid method path = do
     -- My SETTINGS_MAX_CONCURRENT_STREAMS
     conc <- getEvenConcurrency evenStreamTable
     checkMyConcurrency sid mySettings (conc + 1)
-    txws <- initialWindowSize <$> readIORef peerSettings
-    let rxws = initialWindowSize mySettings
-    newstrm <- newEvenStream sid txws rxws
-    insertEvenCache evenStreamTable method path newstrm
+    newstrm <- newEvenStream sid $ initialWindowSize mySettings
+    withPeerWindow ctx newstrm $
+        insertEvenCache evenStreamTable method path newstrm
+
+-- | Putting a stream in its table with the initial window of the peer's
+--   settings, in one transaction: 'updatePeerSettings' changes both the
+--   settings and the streams in the tables in one of its own.
+withPeerWindow :: Context -> Stream -> STM () -> IO ()
+withPeerWindow Context{peerSettings} Stream{streamTxFlow} putIn = atomically $ do
+    txws <- initialWindowSize <$> readTVar peerSettings
+    writeTVar streamTxFlow $ newTxFlow $ fromIntegral txws
+    putIn
+
+-- | Peer SETTINGS_MAX_CONCURRENT_STREAMS, read where it is waited on, so
+--   that the wait ends when the peer raises it.
+peerMaxStreams :: Context -> STM Int
+peerMaxStreams Context{peerSettings} =
+    fromMaybe maxBound . maxConcurrentStreams <$> readTVar peerSettings
 
 -- | Refuse a peer-initiated stream that puts us over the limit we advertised
 -- in SETTINGS_MAX_CONCURRENT_STREAMS.
@@ -611,30 +623,16 @@ openOddStreamWait ctx = openOddStreamWaitWith ctx retry
 -- | 'openOddStreamWait' which throws 'RequestGivenUp' once the 'STM' action
 --   succeeds.
 openOddStreamWaitWith :: Context -> STM () -> IO (StreamId, Stream)
-openOddStreamWaitWith ctx@Context{oddStreamTable, mySettings, peerSettings} giveUp = do
-    -- Peer SETTINGS_MAX_CONCURRENT_STREAMS
-    mMaxConc <- maxConcurrentStreams <$> readIORef peerSettings
-    let rxws = initialWindowSize mySettings
-        orGiveUp = (`orElse` (giveUp >> throwSTM RequestGivenUp))
-    case mMaxConc of
-        Nothing -> do
-            sid <- atomically $ orGiveUp $ do
-                refuseIfGoingAway ctx
-                refuseIfOddClosed oddStreamTable
-                getMyNewStreamId ctx
-            txws <- initialWindowSize <$> readIORef peerSettings
-            newstrm <- newOddStream sid txws rxws
-            insertOdd oddStreamTable sid newstrm
-            return (sid, newstrm)
-        Just maxConc -> do
-            sid <- atomically $ orGiveUp $ do
-                refuseIfGoingAway ctx
-                waitIncOdd oddStreamTable maxConc
-                getMyNewStreamId ctx
-            txws <- initialWindowSize <$> readIORef peerSettings
-            newstrm <- newOddStream sid txws rxws
-            insertOdd' oddStreamTable sid newstrm
-            return (sid, newstrm)
+openOddStreamWaitWith ctx@Context{oddStreamTable, mySettings} giveUp = do
+    sid <- atomically $ orGiveUp $ do
+        refuseIfGoingAway ctx
+        peerMaxStreams ctx >>= waitIncOdd oddStreamTable
+        getMyNewStreamId ctx
+    newstrm <- newOddStream sid $ initialWindowSize mySettings
+    withPeerWindow ctx newstrm $ insertOdd' oddStreamTable sid newstrm
+    return (sid, newstrm)
+  where
+    orGiveUp = (`orElse` (giveUp >> throwSTM RequestGivenUp))
 
 -- Server
 
@@ -653,27 +651,15 @@ openEvenStreamTry ctx@Context{..} = do
 
 openEvenStreamTry' :: Context -> IO (Maybe (StreamId, Stream))
 openEvenStreamTry' ctx@Context{..} = do
-    -- Peer SETTINGS_MAX_CONCURRENT_STREAMS
-    mMaxConc <- maxConcurrentStreams <$> readIORef peerSettings
-    let rxws = initialWindowSize mySettings
-    case mMaxConc of
-        Nothing -> do
-            sid <- atomically $ getMyNewStreamId ctx
-            txws <- initialWindowSize <$> readIORef peerSettings
-            newstrm <- newEvenStream sid txws rxws
-            insertEven evenStreamTable sid newstrm
-            return $ Just (sid, newstrm)
-        Just maxConc -> do
-            msid <- atomically $ do
-                let open = do
-                        waitIncEven evenStreamTable maxConc
-                        Just <$> getMyNewStreamId ctx
-                open `orElse` return Nothing
-            forM msid $ \sid -> do
-                txws <- initialWindowSize <$> readIORef peerSettings
-                newstrm <- newEvenStream sid txws rxws
-                insertEven' evenStreamTable sid newstrm
-                return (sid, newstrm)
+    msid <- atomically $ do
+        let open = do
+                peerMaxStreams ctx >>= waitIncEven evenStreamTable
+                Just <$> getMyNewStreamId ctx
+        open `orElse` return Nothing
+    forM msid $ \sid -> do
+        newstrm <- newEvenStream sid $ initialWindowSize mySettings
+        withPeerWindow ctx newstrm $ insertEven evenStreamTable sid newstrm
+        return (sid, newstrm)
 
 ----------------------------------------------------------------
 -- GOAWAY from the peer
@@ -707,8 +693,8 @@ goingAway ctx@Context{peerGoAway, oddStreamTable, evenStreamTable} lastSid = do
         return $ isNothing old
     mine <-
         if isClient ctx
-            then getOddStreams oddStreamTable
-            else getEvenStreams evenStreamTable
+            then atomically $ getOddStreams oddStreamTable
+            else atomically $ getEvenStreams evenStreamTable
     let (_, above) = IntMap.split lastSid mine
     forM_ above $ \strm -> closed ctx strm Unprocessed
     return first
@@ -720,7 +706,7 @@ closeUnprocessed :: Context -> IO ()
 closeUnprocessed ctx@Context{peerGoAway, oddStreamTable} = do
     mlast <- readTVarIO peerGoAway
     forM_ mlast $ \lastSid -> when (isClient ctx) $ do
-        odds <- getOddStreams oddStreamTable
+        odds <- atomically $ getOddStreams oddStreamTable
         let (_, above) = IntMap.split lastSid odds
         forM_ above $ \strm -> closed ctx strm Unprocessed
 

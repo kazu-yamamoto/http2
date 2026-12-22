@@ -100,7 +100,7 @@ runClientWith cconf@ClientConfig{..} conf client giveUp = do
     runH2 giveUp conf ctx $ runClient ctx
   where
     serverMaxStreams ctx = do
-        mx <- maxConcurrentStreams <$> readIORef (peerSettings ctx)
+        mx <- maxConcurrentStreams <$> readTVarIO (peerSettings ctx)
         case mx of
             Nothing -> return maxBound
             Just x -> return x

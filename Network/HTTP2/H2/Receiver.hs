@@ -784,7 +784,7 @@ stream
 -- (No state transition)
 stream FrameWindowUpdate header bs _ s strm = do
     WindowUpdateFrame n <- guardIt $ decodeWindowUpdateFrame header bs
-    increaseStreamWindowSize strm n
+    atomically $ increaseStreamWindowSize strm n
     return s
 
 -- Transition (stream6)

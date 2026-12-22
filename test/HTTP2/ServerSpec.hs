@@ -853,6 +853,35 @@ spec = do
                     expectationFailure $
                         "timed out after " ++ show n ++ " of 200 rounds"
 
+        it "sends a request waiting for a stream once the server allows more" $
+            -- SETTINGS_MAX_CONCURRENT_STREAMS was read once, before
+            -- waiting.
+            withServer runRaisingServer $ do
+                threadDelay 10000
+                let client :: C.Client (Maybe Status)
+                    client sendRequest _aux = do
+                        -- The limit of 0 has arrived.
+                        threadDelay 100000
+                        sendRequest (C.requestNoBody methodGet "/" []) $
+                            return . C.responseStatus
+                timeout 3000000 (runClientOnce client) `shouldReturn` Just (Just ok200)
+
+        it "sends whole bodies on streams opened while SETTINGS arrives" $
+            -- A stream being opened missed the new initial window, and its
+            -- body stopped at 65535 octets.
+            withCapabilities 4 $ withServer runWideningServer $ do
+                threadDelay 10000
+                let body = byteString $ B.replicate 70000 0x61
+                    client :: C.Client [Maybe Status]
+                    client sendRequest _aux =
+                        fmap concat $ forConcurrently [1 .. 50 :: Int] $ \_ ->
+                            replicateM 4 $
+                                sendRequest (C.requestBuilder methodPost "/" [] body) $
+                                    return . C.responseStatus
+                replicateM_ 10 $
+                    timeout 3000000 (runClientOnce client)
+                        `shouldReturn` Just (replicate 200 (Just ok200))
+
         it "writes octets longer than the write buffer through runIO" $
             -- They used to be copied into the buffer, past its end.
             withServer runServer $ do
@@ -1130,6 +1159,67 @@ runFakeServer prefaceVar set = do
         -- wait for a few ms to make sure the client has a chance to close the
         -- socket on its end
         threadDelay 10000
+
+-- | A client on a connection of its own.
+runClientOnce :: C.Client a -> IO a
+runClientOnce client = runTCPClient host port $ \s ->
+    E.bracket (allocSimpleConfig s 4096) freeSimpleConfig $ \conf ->
+        C.run cliconf conf client
+  where
+    cliconf =
+        C.defaultClientConfig
+            { C.authority = host
+            , C.settings = (C.settings C.defaultClientConfig){C.settingsRateLimit = maxBound}
+            }
+
+settingsOf :: SettingsList -> ByteString
+settingsOf = encodeFrame (EncodeInfo defaultFlags 0 Nothing) . SettingsFrame
+
+-- | 200 without a body.
+answerOk :: StreamId -> ByteString
+answerOk sid =
+    encodeFrame (EncodeInfo (setEndStream $ setEndHeader defaultFlags) sid Nothing) $
+        HeadersFrame Nothing $
+            hpackEncode [(":status", "200")]
+
+-- | Allowing no stream at first, and 100 a little later.
+runRaisingServer :: ServerSettings -> IO ()
+runRaisingServer set = runTCPServerWithSettings set (Just host) port $ \s -> do
+    _ <- recvAll s (B.length connectionPreface)
+    sendAll s $ settingsOf [(SettingsMaxConcurrentStreams, 0)]
+    threadDelay 300000
+    sendAll s $ settingsOf [(SettingsMaxConcurrentStreams, 100)]
+    let loop = do
+            mf <- recvFrame s
+            case mf of
+                Nothing -> return ()
+                Just (FrameHeaders, fh, _) -> sendAll s (answerOk $ streamId fh) >> loop
+                Just _ -> loop
+    loop
+
+-- | Narrowing the initial window and widening it again as each request
+-- arrives, and giving nothing back to the streams.  Each is answered once
+-- its body has ended.
+runWideningServer :: ServerSettings -> IO ()
+runWideningServer set = runTCPServerWithSettings set (Just host) port $ \s -> do
+    _ <- recvAll s (B.length connectionPreface)
+    sendAll s $ settingsOf [(SettingsInitialWindowSize, 262144)]
+    sendAll s $
+        encodeFrame (EncodeInfo defaultFlags 0 Nothing) $
+            WindowUpdateFrame 1000000000
+    let loop = do
+            mf <- recvFrame s
+            case mf of
+                Nothing -> return ()
+                Just (FrameHeaders, _, _) -> do
+                    sendAll s $ settingsOf [(SettingsInitialWindowSize, 65535)]
+                    sendAll s $ settingsOf [(SettingsInitialWindowSize, 262144)]
+                    loop
+                Just (FrameData, fh, _) | testEndStream (flags fh) -> do
+                    sendAll s $ answerOk $ streamId fh
+                    loop
+                Just _ -> loop
+    loop
 
 -- | Answering two requests with a GOAWAY that leaves out the second: the
 -- headers of the first response, GOAWAY(NO_ERROR) with last stream 1, and

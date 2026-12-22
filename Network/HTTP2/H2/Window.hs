@@ -41,10 +41,10 @@ waitConnectionWindowSize Context{txFlow} = do
 ----------------------------------------------------------------
 -- Receiving window update
 
-increaseWindowSize :: StreamId -> TVar TxFlow -> WindowSize -> IO ()
+increaseWindowSize :: StreamId -> TVar TxFlow -> WindowSize -> STM ()
 increaseWindowSize sid tvar n = do
-    atomically $ modifyTVar' tvar $ \flow -> flow{txfLimit = txfLimit flow + fromIntegral n}
-    w <- txWindowSize <$> readTVarIO tvar
+    modifyTVar' tvar $ \flow -> flow{txfLimit = txfLimit flow + fromIntegral n}
+    w <- txWindowSize <$> readTVar tvar
     -- Compared as the Int64 it is: cut to a 32-bit Int, an overflow wraps.
     when (w > fromIntegral maxWindowSize) $ do
         let msg = fromString ("window update for stream " ++ show sid ++ " is overflow")
@@ -52,15 +52,15 @@ increaseWindowSize sid tvar n = do
                 if isControl sid
                     then ConnectionErrorIsSent
                     else StreamErrorIsSent
-        E.throwIO $ err FlowControlError sid msg
+        throwSTM $ err FlowControlError sid msg
 
-increaseStreamWindowSize :: Stream -> WindowSize -> IO ()
+increaseStreamWindowSize :: Stream -> WindowSize -> STM ()
 increaseStreamWindowSize Stream{streamNumber, streamTxFlow} n =
     increaseWindowSize streamNumber streamTxFlow n
 
 increaseConnectionWindowSize :: Context -> Int -> IO ()
 increaseConnectionWindowSize Context{txFlow} n =
-    increaseWindowSize 0 txFlow n
+    atomically $ increaseWindowSize 0 txFlow n
 
 decreaseWindowSize :: Context -> Stream -> WindowSize -> IO ()
 decreaseWindowSize Context{txFlow} Stream{streamTxFlow} siz = do

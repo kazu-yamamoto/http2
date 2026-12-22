@@ -21,7 +21,6 @@ module Network.HTTP2.H2.StreamTable (
 
     -- * Even
     insertEven,
-    insertEven',
     deleteEven,
     lookupEven,
     getEvenConcurrency,
@@ -75,15 +74,15 @@ emptyEvenStreamTable lim = EvenStreamTable 0 IntMap.empty (LRUCache.empty lim) N
 ----------------------------------------------------------------
 
 -- | Throwing why the connection ended, once it has.
-insertOdd :: TVar OddStreamTable -> IntMap.Key -> Stream -> IO ()
-insertOdd var k v = atomically $ do
+insertOdd :: TVar OddStreamTable -> IntMap.Key -> Stream -> STM ()
+insertOdd var k v = do
     refuseIfOddClosed var
     modifyTVar var $ \st@OddStreamTable{..} ->
         st{oddConc = oddConc + 1, oddTable = IntMap.insert k v oddTable}
 
 -- | 'insertOdd' for a stream already counted by 'waitIncOdd'.
-insertOdd' :: TVar OddStreamTable -> IntMap.Key -> Stream -> IO ()
-insertOdd' var k v = atomically $ do
+insertOdd' :: TVar OddStreamTable -> IntMap.Key -> Stream -> STM ()
+insertOdd' var k v = do
     refuseIfOddClosed var
     modifyTVar var $ \st@OddStreamTable{..} ->
         st{oddTable = IntMap.insert k v oddTable}
@@ -129,8 +128,8 @@ lookupOdd var k = IntMap.lookup k . oddTable <$> readTVarIO var
 getOddConcurrency :: TVar OddStreamTable -> IO Int
 getOddConcurrency var = oddConc <$> readTVarIO var
 
-getOddStreams :: TVar OddStreamTable -> IO (IntMap Stream)
-getOddStreams var = oddTable <$> readTVarIO var
+getOddStreams :: TVar OddStreamTable -> STM (IntMap Stream)
+getOddStreams var = oddTable <$> readTVar var
 
 -- | Emptying the table for good: the first reason given is kept.
 clearOddStreamTable
@@ -150,16 +149,10 @@ waitIncOdd var maxConc = do
 
 ----------------------------------------------------------------
 
--- | Throwing why the connection ended, once it has.
-insertEven :: TVar EvenStreamTable -> IntMap.Key -> Stream -> IO ()
-insertEven var k v = atomically $ do
-    refuseIfEvenClosed var
-    modifyTVar var $ \st@EvenStreamTable{..} ->
-        st{evenConc = evenConc + 1, evenTable = IntMap.insert k v evenTable}
-
--- | 'insertEven' for a stream already counted by 'waitIncEven'.
-insertEven' :: TVar EvenStreamTable -> IntMap.Key -> Stream -> IO ()
-insertEven' var k v = atomically $ do
+-- | For a stream already counted by 'waitIncEven'.  Throwing why the
+--   connection ended, once it has.
+insertEven :: TVar EvenStreamTable -> IntMap.Key -> Stream -> STM ()
+insertEven var k v = do
     refuseIfEvenClosed var
     modifyTVar var $ \st@EvenStreamTable{..} ->
         st{evenTable = IntMap.insert k v evenTable}
@@ -213,8 +206,8 @@ waitIncEven var maxConc = do
     writeTVar var st{evenConc = evenConc + 1}
 
 insertEvenCache
-    :: TVar EvenStreamTable -> Method -> ByteString -> Stream -> IO ()
-insertEvenCache var method path strm@Stream{..} = atomically $ do
+    :: TVar EvenStreamTable -> Method -> ByteString -> Stream -> STM ()
+insertEvenCache var method path strm@Stream{..} = do
     refuseIfEvenClosed var
     modifyTVar var $ \st@EvenStreamTable{..} ->
         st
@@ -231,5 +224,5 @@ lookupEvenCache
     :: TVar EvenStreamTable -> Method -> ByteString -> IO (Maybe Stream)
 lookupEvenCache var m path = LRUCache.lookup (m, path) . evenCache <$> readTVarIO var
 
-getEvenStreams :: TVar EvenStreamTable -> IO (IntMap Stream)
-getEvenStreams var = evenTable <$> readTVarIO var
+getEvenStreams :: TVar EvenStreamTable -> STM (IntMap Stream)
+getEvenStreams var = evenTable <$> readTVar var

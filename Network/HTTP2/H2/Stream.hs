@@ -44,24 +44,27 @@ isReserved _ = False
 
 ----------------------------------------------------------------
 
-newOddStream :: StreamId -> WindowSize -> WindowSize -> IO Stream
-newOddStream sid txwin rxwin =
+-- | The window for sending is shut until the stream is put in its table,
+--   where changes of the peer's SETTINGS_INITIAL_WINDOW_SIZE reach it.
+newOddStream :: StreamId -> WindowSize -> IO Stream
+newOddStream sid rxwin =
     Stream sid
         <$> newTVarIO Idle
         <*> newEmptyTMVarIO
-        <*> newTVarIO (newTxFlow $ fromIntegral txwin)
+        <*> newTVarIO (newTxFlow 0)
         <*> newIORef (newRxFlow $ fromIntegral rxwin)
         <*> newIORef Nothing
         <*> newIORef Nothing
         <*> newTVarIO False
         <*> newIORef retry
 
-newEvenStream :: StreamId -> WindowSize -> WindowSize -> IO Stream
-newEvenStream sid txwin rxwin =
+-- | As 'newOddStream'.
+newEvenStream :: StreamId -> WindowSize -> IO Stream
+newEvenStream sid rxwin =
     Stream sid
         <$> newTVarIO Reserved
         <*> newEmptyTMVarIO
-        <*> newTVarIO (newTxFlow $ fromIntegral txwin)
+        <*> newTVarIO (newTxFlow 0)
         <*> newIORef (newRxFlow $ fromIntegral rxwin)
         <*> newIORef Nothing
         <*> newIORef Nothing
