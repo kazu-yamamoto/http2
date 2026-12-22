@@ -68,6 +68,19 @@ spec = do
                             , 0xbe -- indexed 62
                             ]
                 decodeHeader dtbl blk `shouldReturn` [("a", ""), ("b", ""), ("b", "")]
+        it "reports truncated blocks as such" $ do
+            let whole = field 0x40 "abc" "def"
+                blks =
+                    [BS.take n whole | n <- [1 .. BS.length whole - 1]]
+                        ++ [ "\x3f" -- size update
+                           , "\xff" -- index
+                           , "\x40\x81" -- Huffman-coded name of an octet
+                           , "\x40\xff\x80\xff\xff\xff\x03\xff" -- of 1G octets
+                           ]
+            forM_ blks $ \blk ->
+                withDynamicTableForDecoding 4096 4096 $ \dtbl -> do
+                    decodeHeader dtbl blk `shouldThrow` (== HeaderBlockTruncated)
+                    decodeTokenHeader dtbl blk `shouldThrow` (== HeaderBlockTruncated)
         it "decodes a Huffman-coded value longer than the Huffman buffer" $
             -- The value decodes to more than the 4096 octets of the
             -- decoder's Huffman buffer.  It used to be reported as a
