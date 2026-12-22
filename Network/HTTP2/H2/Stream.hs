@@ -56,7 +56,7 @@ newOddStream sid rxwin =
         <*> newIORef Nothing
         <*> newIORef Nothing
         <*> newTVarIO False
-        <*> newIORef retry
+        <*> newTVarIO retry
 
 -- | As 'newOddStream'.
 newEvenStream :: StreamId -> WindowSize -> IO Stream
@@ -69,7 +69,7 @@ newEvenStream sid rxwin =
         <*> newIORef Nothing
         <*> newIORef Nothing
         <*> newTVarIO False
-        <*> newIORef retry
+        <*> newTVarIO retry
 
 ----------------------------------------------------------------
 

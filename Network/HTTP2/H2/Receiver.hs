@@ -350,8 +350,8 @@ processState (Open _ (HasBody tbl@(_, reqvt))) ctx strm@Stream{streamInput, stre
     setOpenState ctx strm $ Body q mcl bodyLength tlr
     -- FLOW CONTROL: WINDOW_UPDATE 0: recv: announcing my limit properly
     -- FLOW CONTROL: WINDOW_UPDATE: recv: announcing my limit properly
-    giveUp <- readIORef $ streamGiveUp strm
-    let gaveUp = E.toException RequestGivenUp <$ giveUp
+    -- Read each time: a pushed response may come before its request.
+    let gaveUp = E.toException RequestGivenUp <$ join (readTVar $ streamGiveUp strm)
     bodySource <- mkSource q (informWindowUpdate ctx strm) gaveUp
     let inpObj = InpObj tbl mcl (readSource bodySource) tlr
     if isServer ctx

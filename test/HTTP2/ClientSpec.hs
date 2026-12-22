@@ -156,6 +156,34 @@ spec = do
                     sendRequest (requestNoBody methodGet "/" []) $ \rsp ->
                         responseStatus rsp `shouldBe` Just ok200
 
+        it "gives up a request for a pushed response" $ do
+            -- PUSH_PROMISE for stream 2, which is never answered.
+            withServerAnswering (pushPromise <> answerFrame 1 "\x88") $ \p ->
+                runClientTo p $ \sendRequest _aux -> do
+                    let get path = requestNoBody methodGet path []
+                    sendRequest (get "/x") $ \_ -> return ()
+                    giveUp <- deadline 200000
+                    r <-
+                        timeout 2000000 $
+                            sendRequestWith sendRequest (get "/") (\_ -> return ()) giveUp
+                    r `shouldBe` Just (Left ())
+                    -- The connection goes on.
+                    sendRequest (get "/y") $ \rsp ->
+                        responseStatus rsp `shouldBe` Just ok200
+
+        it "gives up a request reading a pushed body" $ do
+            -- The headers on stream 2 come before the request for it.
+            let answer = "\0\0\1\1\4\0\0\0\2\x88"
+            withServerAnswering (pushPromise <> answer <> answerFrame 1 "\x88") $ \p ->
+                runClientTo p $ \sendRequest _aux -> do
+                    let get path = requestNoBody methodGet path []
+                    sendRequest (get "/x") $ \_ -> return ()
+                    giveUp <- deadline 200000
+                    r <-
+                        timeout 2000000 $
+                            sendRequestWith sendRequest (get "/") (void . getResponseBodyChunk) giveUp
+                    r `shouldBe` Just (Left ())
+
         it "gives up a request reading the body" $
             withServer (runServer givingUpServer) $ do
                 threadDelay 10000
@@ -335,6 +363,10 @@ withMalformedServer = withServerAnswering . answerFrame 1
 answerFrame :: Word8 -> ByteString -> ByteString
 answerFrame sid blk =
     B.pack [0, 0, fromIntegral $ B.length blk, 1, 5, 0, 0, 0, sid] <> blk
+
+-- | GET \/ for stream 2, promised on stream 1.
+pushPromise :: ByteString
+pushPromise = "\0\0\x12\5\4\0\0\0\1\0\0\0\2\x82\x86\x84\x41\9localhost"
 
 -- | A server which answers stream 1 with the octets, and stream 3 with 200.
 withServerAnswering :: ByteString -> (String -> IO a) -> IO a
