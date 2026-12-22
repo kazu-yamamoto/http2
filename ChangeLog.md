@@ -30,6 +30,8 @@
   [#291](https://github.com/kazu-yamamoto/http2/pull/291)
 * Report a truncated block from decodeHeader as well
   [#292](https://github.com/kazu-yamamoto/http2/pull/292)
+* Never announce a connection window below 65535
+  [#293](https://github.com/kazu-yamamoto/http2/pull/293)
 
 ## 5.5.0
 

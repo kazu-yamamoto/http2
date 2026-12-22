@@ -34,7 +34,7 @@ data ClientConfig = ClientConfig
     , cacheLimit :: Int
     -- ^ The maximum number of incoming streams on the net
     , connectionWindowSize :: WindowSize
-    -- ^ The window size of connection.
+    -- ^ The window size of the connection.  65535 is used if smaller.
     , settings :: Settings
     -- ^ Settings
     }

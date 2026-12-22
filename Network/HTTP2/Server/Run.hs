@@ -25,7 +25,7 @@ data ServerConfig = ServerConfig
     { numberOfWorkers :: Int
     -- ^ Deprecated field.
     , connectionWindowSize :: WindowSize
-    -- ^ The window size of incoming streams
+    -- ^ The window size of the connection.  65535 is used if smaller.
     , settings :: Settings
     -- ^ Settings
     , drainTimeout :: Int
