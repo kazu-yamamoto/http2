@@ -25,7 +25,15 @@ spec = do
     describe "server" $ do
         it "handles error cases" $
             E.bracket (forkIO runServer) killThread $ \_ -> do
-                runProcess (proc "h2spec" ["-h", host, "-p", port]) `shouldReturn` ExitSuccess
+                runProcess (proc "h2spec" $ ["-h", host, "-p", port] ++ sections)
+                    `shouldReturn` ExitSuccess
+
+-- | All but http2/5.3.1: a stream depending on itself is an error in RFC
+--   7540, but not in RFC 9113.  h2spec has no option to leave one out.
+sections :: [String]
+sections =
+    ["generic", "hpack"]
+        ++ map ("http2/" ++) ["3", "4", "5.1", "5.4", "5.5", "6", "7", "8"]
 
 runServer :: IO ()
 runServer = runTCPServerWithSettings gracefulSettings (Just host) port runHTTP2Server
