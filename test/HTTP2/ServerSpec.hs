@@ -10,7 +10,7 @@
 -- and that thunk reaches code that switches on the pointer tag without
 -- evaluating it: https://gitlab.haskell.org/ghc/ghc/-/work_items/27857
 -- The "infinite" stream then ends with its HEADERS, and the MadeYouReset
--- test sometimes sees a stream closed before its PRIORITY arrives (#191).
+-- test sometimes sees a stream closed before its reset (#191).
 -- 9.10 and earlier are not affected.
 {-# OPTIONS_GHC -fno-full-laziness #-}
 
@@ -769,6 +769,26 @@ spec = do
                 frames <- rawExchange [settings, get]
                 -- The block starts with a table size update to 0.
                 [B.take 1 blk | (FrameHeaders, 1, blk) <- frames] `shouldBe` ["\x20"]
+
+        it "ignores the priority of a stream which depends on itself" $
+            -- A stream error in RFC 7540, but not in RFC 9113.  The block was
+            -- not decoded either, so what stream 3 refers to was missing.
+            withServer runServer $ do
+                threadDelay 10000
+                let onItself sid = Priority False sid 16
+                    get sid mpri blk =
+                        encodeFrame (EncodeInfo (setEndStream $ setEndHeader defaultFlags) sid Nothing) $
+                            HeadersFrame mpri blk
+                    priority sid = encodeFrame (EncodeInfo defaultFlags sid Nothing) $ PriorityFrame $ onItself sid
+                frames <-
+                    rawExchange
+                        [ get 1 (Just (onItself 1)) "\x82\x86\x84\x41\9localhost"
+                        , get 3 Nothing "\x82\x86\x84\xbe"
+                        , priority 3
+                        , priority 5
+                        ]
+                resets frames `shouldBe` []
+                sort [sid | (FrameHeaders, sid, _) <- frames] `shouldBe` [1, 3]
 
         it "accepts a field block in HEADERS and CONTINUATION" $
             withServer runServer $ do
@@ -2169,7 +2189,7 @@ rapidRst C.ClientIO{..} = do
 
 -- | MadeYouReset (CVE-2025-8671): the same churn as 'rapidRst' without a
 -- single RST_STREAM from us.  Each stream gets a handler that goes on
--- running, then a PRIORITY making it depend on itself, which the server
+-- running, then a WINDOW_UPDATE overflowing its window, which the server
 -- answers by resetting the stream -- giving its concurrency slot back while
 -- the handler runs on.  Those resets did not count against the limit on
 -- resets, so this could be kept up for as long as the peer liked.
@@ -2186,9 +2206,9 @@ rapidStreamError = runTCPClient host port $ \s -> do
                     , (":path", "/stream")
                     , (":method", "GET")
                     ]
-            einfoP = EncodeInfo defaultFlags sid Nothing
+            einfoW = EncodeInfo defaultFlags sid Nothing
         sendAll s $ encodeFrame einfoH $ HeadersFrame Nothing hdr
-        sendAll s $ encodeFrame einfoP $ PriorityFrame $ Priority False sid 16
+        sendAll s $ encodeFrame einfoW $ WindowUpdateFrame maxWindowSize
     awaitGoAway s
 
 -- | What the server says in its GOAWAY, if it sends one before closing.

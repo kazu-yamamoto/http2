@@ -196,10 +196,6 @@ controlOrStream ctx@Context{..} conf ftyp header@FrameHeader{flags, streamId, pa
                         state <- stream ftyp header bs ctx state0 strm
                         processState state ctx strm streamId
                     Nothing
-                        | ftyp == FramePriority -> do
-                            -- for h2spec only
-                            PriorityFrame newpri <- guardIt $ decodePriorityFrame header bs
-                            checkPriority newpri streamId
                         | ftyp == FrameData ->
                             -- Dropped, but still paid for.
                             informIgnoredData ctx streamId payloadLength
@@ -231,9 +227,9 @@ controlOrStream ctx@Context{..} conf ftyp header@FrameHeader{flags, streamId, pa
             -- what the peer sent frees the stream's concurrency slot just as
             -- one the peer sends does, while a handler already launched for
             -- the stream runs on.  Counted with the peer's own resets, or a
-            -- peer that never sends RST_STREAM -- a PRIORITY on the stream
-            -- depending on itself is enough -- could keep any number of
-            -- handlers running past SETTINGS_MAX_CONCURRENT_STREAMS.
+            -- peer that never sends RST_STREAM -- a WINDOW_UPDATE
+            -- overflowing the stream's window is enough -- could keep any
+            -- number of handlers running past SETTINGS_MAX_CONCURRENT_STREAMS.
             --
             -- REFUSED_STREAM is left out: it launches nothing, and it is the
             -- answer section 8.7 means a peer to be able to retry.
@@ -619,15 +615,6 @@ guardIt x = case x of
     Left (FrameDecodeError ec sid msg) -> E.throwIO $ ConnectionErrorIsSent ec sid msg
     Right frame -> return frame
 
-{-# INLINE checkPriority #-}
-checkPriority :: Priority -> StreamId -> IO ()
-checkPriority p me
-    | dep == me =
-        E.throwIO $ StreamErrorIsSent ProtocolError me "priority depends on itself"
-    | otherwise = return ()
-  where
-    dep = streamDependency p
-
 -- | Handle a decoded response HEADERS section. On the client, a 1xx
 --   informational response (e.g. 103 Early Hints) is delivered to the
 --   informational callback and the stream keeps waiting for the final response;
@@ -658,8 +645,9 @@ stream
     -> Stream
     -> IO StreamState
 -- Transition (stream1)
-stream FrameHeaders header@FrameHeader{flags, streamId} bs ctx s@(Open hcl JustOpened) Stream{streamNumber} = do
-    HeadersFrame mp frag <- guardIt $ decodeHeadersFrame header bs
+stream FrameHeaders header@FrameHeader{flags, streamId} bs ctx s@(Open hcl JustOpened) _ = do
+    -- The priority is ignored: RFC 9113, section 5.3.2, deprecates it.
+    HeadersFrame _ frag <- guardIt $ decodeHeadersFrame header bs
     let endOfStream = testEndStream flags
         endOfHeader = testEndHeader flags
     when (frag == "" && not endOfStream && not endOfHeader) $ do
@@ -668,9 +656,6 @@ stream FrameHeaders header@FrameHeader{flags, streamId} bs ctx s@(Open hcl JustO
         when (rate > emptyFrameRateLimit (mySettings ctx)) $
             E.throwIO $
                 ConnectionErrorIsSent EnhanceYourCalm streamId "too many empty headers"
-    case mp of
-        Nothing -> return ()
-        Just p -> checkPriority p streamNumber
     if endOfHeader
         then do
             tbl <- hpackDecodeHeader frag streamId ctx
@@ -869,12 +854,8 @@ stream FrameRSTStream header@FrameHeader{streamId} bs ctx s strm = do
                     streamId
                     "rst_stream on an idle stream"
 -- (No state transition)
-stream FramePriority header bs _ s Stream{streamNumber} = do
-    -- ignore
-    -- Resource Loop - CVE-2019-9513
-    PriorityFrame newpri <- guardIt $ decodePriorityFrame header bs
-    checkPriority newpri streamNumber
-    return s
+-- Ignored, so no Resource Loop - CVE-2019-9513
+stream FramePriority _ _ _ s _ = return s
 
 -- this ordering is important
 stream FrameContinuation FrameHeader{streamId} _ _ _ _ =
