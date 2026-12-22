@@ -17,6 +17,7 @@ module Network.HPACK.Table (
     needRestoreTableSize,
     setLimitForEncoding,
     resetLimitForEncoding,
+    setLimitForDecoding,
     setHeaderListSizeLimit,
     getHeaderListSizeLimit,
 
