@@ -30,6 +30,8 @@ import qualified Data.ByteString.Char8 as C8
 import Data.IORef
 import Data.List (sort)
 import Data.Maybe (isJust, isNothing)
+import Foreign.Marshal.Utils (fillBytes)
+import Foreign.Ptr (plusPtr)
 import Network.HTTP.Semantics
 import Network.HTTP.Types
 import Network.Run.TCP
@@ -833,6 +835,13 @@ spec = do
                     expectationFailure $
                         "timed out after " ++ show n ++ " of 200 rounds"
 
+        it "writes octets longer than the write buffer through runIO" $
+            -- They used to be copied into the buffer, past its end.
+            withServer runServer $ do
+                threadDelay 10000
+                timeout 5000000 writeLongBytes
+                    `shouldReturn` Just (True, True, True, Just ok200)
+
         it "uploads a file through runIO past the stream's window" $
             -- The server announces an 8192-octet window.  runIO put the rest
             -- of a body back on the queue without waiting for the window to
@@ -874,6 +883,47 @@ noReadNWith :: Config -> Config
 noReadNWith conf = conf{confReadNWith = Nothing}
 
 -- | Like 'runServer', but announcing room for a single concurrent stream.
+-- | Writing a 10009-octet frame of an unknown type with a 4096-octet
+-- buffer, then a request: whether what follows the buffer is untouched,
+-- the frame went out as is, no send was longer than the buffer, and the
+-- status of the response.
+writeLongBytes :: IO (Bool, Bool, Bool, Maybe Status)
+writeLongBytes = runTCPClient host port $ \s ->
+    E.bracket (allocSimpleConfig s (size + guardSize)) freeSimpleConfig $ \conf0 -> do
+        sent <- newIORef []
+        let record bs = do
+                -- Now: the buffer is used again.
+                copied <- E.evaluate $ B.copy bs
+                modifyIORef' sent (copied :)
+                sendAll s bs
+            conf =
+                conf0
+                    { confBufferSize = size
+                    , confSendAll = record
+                    , confSendAllWith = Nothing
+                    }
+            guardArea = confWriteBuffer conf0 `plusPtr` size
+        fillBytes guardArea 0xaa guardSize
+        st <- C.runIO C.defaultClientConfig{C.authority = host} conf $ \C.ClientIO{..} ->
+            return $ do
+                cioWriteBytes frame
+                (_, strm) <- cioWriteRequest $ C.requestNoBody methodGet "/" []
+                C.responseStatus <$> cioReadResponse strm
+        guarded <- B.packCStringLen (guardArea, guardSize)
+        bss <- reverse <$> readIORef sent
+        return
+            ( guarded == B.replicate guardSize 0xaa
+            , frame `B.isInfixOf` B.concat bss
+            , all ((<= size) . B.length) bss
+            , st
+            )
+  where
+    size = 4096
+    guardSize = 16384
+    payload = B.pack $ take 10000 $ cycle [0 .. 250]
+    -- The length, the type, the flags and the stream identifier.
+    frame = B.pack [0, 0x27, 0x10, 0xfa, 0, 0, 0, 0, 0] <> payload
+
 -- | Uploading 100000 octets of a file through 'C.runIO', and what the server
 -- says it received.
 uploadIO :: IO Int
