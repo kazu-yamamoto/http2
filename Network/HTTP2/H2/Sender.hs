@@ -263,7 +263,8 @@ frameSenderWith
         ----------------------------------------------------------------
         -- INVARIANT
         --
-        -- Both the stream window and the connection window are open.
+        -- Both the stream window and the connection window are open, or
+        -- the output is told that there is no room.
         ----------------------------------------------------------------
         outputAndSync :: TVar [Output] -> Output -> Offset -> IO Offset
         -- "handler" catches an asynchronous exception and
@@ -305,7 +306,13 @@ frameSenderWith
                         sws <- getStreamWindowSize strm
                         cws <- getConnectionWindowSize ctx
                         let lim = min cws sws
+                        -- The end of a body, or trailers, need no window.
+                        windowless <- atomically $ outputWindowless out
                         case otyp of
+                            ONext{} | windowless -> do
+                                (off', mout') <- output out off $ max 0 lim
+                                sync mout'
+                                return off'
                             ONext{}
                                 | cws <= 0 -> do
                                     -- To wait for the connection window,

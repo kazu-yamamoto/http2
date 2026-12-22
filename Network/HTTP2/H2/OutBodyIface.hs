@@ -20,11 +20,11 @@ import Network.HTTP2.H2.Types
 withOutBodyIface
     :: Context
     -> Stream
-    -> TBQueue StreamingChunk
+    -> StreamingQ
     -> (forall a. IO a -> IO a)
     -> (OutBodyIface -> IO r)
     -> IO r
-withOutBodyIface ctx@Context{outputQ} strm tbq unmask k = do
+withOutBodyIface ctx@Context{outputQ} strm StreamingQ{sqChunks = tbq} unmask k = do
     terminated <- newTVarIO Nothing
     let checkNotTerminated :: STM ()
         checkNotTerminated = do

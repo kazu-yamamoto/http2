@@ -22,6 +22,8 @@
   [#287](https://github.com/kazu-yamamoto/http2/pull/287)
 * Apply settings below the defaults once they are acknowledged
   [#288](https://github.com/kazu-yamamoto/http2/pull/288)
+* End a streaming body even while the window is shut
+  [#289](https://github.com/kazu-yamamoto/http2/pull/289)
 
 ## 5.5.0
 
