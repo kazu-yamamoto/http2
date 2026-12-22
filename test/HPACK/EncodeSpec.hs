@@ -10,6 +10,8 @@ import Data.Bits
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import Data.Maybe (fromMaybe)
+import Data.String (fromString)
+import Data.Word (Word8)
 import GHC.ForeignPtr (mallocPlainForeignPtrBytes)
 import Network.ByteOrder (withReadBuffer, withWriteBuffer)
 import Network.HPACK
@@ -36,6 +38,31 @@ spec = do
             run (Just 0) EncodeStrategy{compressionAlgo = Linear, useHuffman = False} []
         it "does not use indexed fields" $ do
             runNotIndexed EncodeStrategy{compressionAlgo = Linear, useHuffman = False}
+    describe "setLimitForEncoding" $ do
+        -- RFC 7541, section 4.2: the smallest limit since the last field
+        -- block is signaled, and then the final one.
+        it "signals the smallest limit and the final one" $ do
+            sizeUpdates [0, 4096] `shouldReturn` [0x20, 0x3f, 0xe1, 0x1f]
+            sizeUpdates [100, 0, 50] `shouldReturn` [0x20, 0x3f, 0x13]
+        it "signals a single limit once" $ do
+            sizeUpdates [0] `shouldReturn` [0x20]
+            sizeUpdates [4096, 0] `shouldReturn` [0x20]
+        it "does not go over its own table size" $ do
+            sizeUpdates [8192] `shouldReturn` [0x3f, 0xe1, 0x1f]
+            sizeUpdates [0, 8192] `shouldReturn` [0x20, 0x3f, 0xe1, 0x1f]
+        it "does not refer to what the smallest limit evicted" $
+            withDynamicTableForEncoding 4096 $ \etbl ->
+                withDynamicTableForDecoding 4096 4096 $ \dtbl -> do
+                    let send = do
+                            bs <- encodeHeader linear 4096 etbl field
+                            decodeHeader dtbl bs `shouldReturn` field
+                            return $ BS.length bs
+                    full <- send
+                    send `shouldReturn` 1
+                    setLimitForEncoding 0 etbl
+                    setLimitForEncoding 4096 etbl
+                    send `shouldReturn` (4 + full)
+                    send `shouldReturn` 1
     describe "encodeS" $ do
         it "round-trips a Huffman-coded string whose length needs four octets" $ do
             -- 'a' is a five-bit code, so these come to 5/8 of their length
@@ -47,6 +74,26 @@ spec = do
                 | n <- [3, 5, 7]
                 , len <- [100, 20000, 26415, 26416, 30000, 100000]
                 ]
+
+linear :: EncodeStrategy
+linear = EncodeStrategy{compressionAlgo = Linear, useHuffman = False}
+
+field :: [Header]
+field = [(fromString "x-key", C8.pack "value")]
+
+-- | What comes before the field in the field block after the limits are set.
+-- The one after that has nothing to signal.
+sizeUpdates :: [Int] -> IO [Word8]
+sizeUpdates lims = withDynamicTableForEncoding 4096 $ \tbl -> do
+    mapM_ (`setLimitForEncoding` tbl) lims
+    first <- encode tbl
+    second <- encode tbl
+    BS.take 1 second `shouldSatisfy` BS.all (\w -> w .&. 0xe0 /= 0x20)
+    return $ BS.unpack $ BS.dropEnd (BS.length literal) first
+  where
+    encode tbl = encodeHeader linear 4096 tbl field
+    -- 0x40: a literal with incremental indexing, and a new name.
+    literal = C8.pack "\x40\5x-key\5value"
 
 run :: Maybe Int -> EncodeStrategy -> [Int] -> Expectation
 run msz stgy lens0 = do

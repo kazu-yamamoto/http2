@@ -12,6 +12,7 @@ module Network.HPACK.Table.Dynamic (
     isSuitableSize,
     TableSizeAction (..),
     needChangeTableSize,
+    needRestoreTableSize,
     setLimitForEncoding,
     resetLimitForEncoding,
     setHeaderListSizeLimit,
@@ -91,11 +92,12 @@ data CodeInfo = CIE EncodeInfo | CID DecodeInfo
 data EncodeInfo
     = EncodeInfo
         RevIndex -- Reverse index
-        -- The value informed by SETTINGS_HEADER_TABLE_SIZE.
+        -- The values informed by SETTINGS_HEADER_TABLE_SIZE since the last
+        -- field block: the smallest and the final.
         -- If 'Nothing', dynamic table size update is not necessary.
         -- Otherwise, dynamic table size update is sent
         -- and this value should be set to 'Nothing'.
-        (IORef (Maybe Size))
+        (IORef (Maybe (Size, Size)))
 data DecodeInfo
     = DecodeInfo
         HuffmanDecoder
@@ -195,9 +197,22 @@ needChangeTableSize DynamicTable{..} = do
     maxsiz <- readIORef maxDynamicTableSize
     return $ case mlim of
         Nothing -> Keep
-        Just lim
-            | lim < maxsiz -> Change lim
+        Just (smallest, _)
+            | smallest < maxsiz -> Change smallest
             | otherwise -> Ignore maxsiz
+
+-- | The size to go on with after 'Change', if it is another: the final
+--   limit, but no more than the current size.  To be asked before the table
+--   is changed.
+needRestoreTableSize :: DynamicTable -> IO (Maybe Size)
+needRestoreTableSize DynamicTable{..} = do
+    let EncodeInfo _ limref = toEncodeInfo codeInfo
+    mlim <- readIORef limref
+    maxsiz <- readIORef maxDynamicTableSize
+    return $ case mlim of
+        Just (smallest, final)
+            | smallest < min final maxsiz -> Just $ min final maxsiz
+        _ -> Nothing
 
 -- | Setting the limit on the decoded header list size for decoding, as
 --   defined in RFC 9113 section 6.5.2: the sum over each field of the
@@ -215,11 +230,15 @@ getHeaderListSizeLimit :: DynamicTable -> IO (Maybe Int)
 getHeaderListSizeLimit DynamicTable{..} = readIORef headerListSizeLimit
 
 -- | When SETTINGS_HEADER_TABLE_SIZE is received from a peer,
---   its value should be set by this function.
+--   its value should be set by this function.  Every value counts, in order:
+--   the smallest one before the next field block evicts entries, even if a
+--   larger one follows (RFC 7541, section 4.2).
 setLimitForEncoding :: Size -> DynamicTable -> IO ()
 setLimitForEncoding siz DynamicTable{..} = do
     let EncodeInfo _ limref = toEncodeInfo codeInfo
-    writeIORef limref $ Just siz
+    modifyIORef' limref $ \mlim -> case mlim of
+        Nothing -> Just (siz, siz)
+        Just (smallest, _) -> let smallest' = min smallest siz in smallest' `seq` Just (smallest', siz)
 
 resetLimitForEncoding :: DynamicTable -> IO ()
 resetLimitForEncoding DynamicTable{..} = do

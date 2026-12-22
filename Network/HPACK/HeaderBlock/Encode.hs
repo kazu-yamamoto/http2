@@ -31,11 +31,17 @@ changeTableSize dyntbl wbuf = do
     case msiz of
         Keep -> return ()
         Change lim -> do
-            renewDynamicTable lim dyntbl
-            change wbuf lim
+            mfinal <- needRestoreTableSize dyntbl
+            resetLimitForEncoding dyntbl
+            set lim
+            mapM_ set mfinal
         Ignore lim -> do
             resetLimitForEncoding dyntbl
             change wbuf lim
+  where
+    set siz = do
+        renewDynamicTable siz dyntbl
+        change wbuf siz
 
 ----------------------------------------------------------------
 
