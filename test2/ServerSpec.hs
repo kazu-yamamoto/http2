@@ -28,12 +28,14 @@ spec = do
                 runProcess (proc "h2spec" $ ["-h", host, "-p", port] ++ sections)
                     `shouldReturn` ExitSuccess
 
--- | All but http2/5.3.1: a stream depending on itself is an error in RFC
---   7540, but not in RFC 9113.  h2spec has no option to leave one out.
+-- | h2spec goes by RFC 7540 and cannot leave cases out.  Not here, as RFC
+--   9113 does not ask for errors: http2/5.1/8 and 11 (DATA on a closed
+--   stream) and http2/5.3.1 (a stream depending on itself).
 sections :: [String]
 sections =
     ["generic", "hpack"]
-        ++ map ("http2/" ++) ["3", "4", "5.1", "5.4", "5.5", "6", "7", "8"]
+        ++ map ("http2/" ++) ["3", "4", "5.1.1", "5.1.2", "5.4", "5.5", "6", "7", "8"]
+        ++ ["http2/5.1/" ++ show n | n <- [1 .. 13 :: Int], n `notElem` [8, 11]]
 
 runServer :: IO ()
 runServer = runTCPServerWithSettings gracefulSettings (Just host) port runHTTP2Server
