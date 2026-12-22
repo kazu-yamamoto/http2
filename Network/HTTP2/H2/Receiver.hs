@@ -176,7 +176,10 @@ controlOrStream ctx@Context{..} conf ftyp header@FrameHeader{flags, streamId, pa
         push header bs ctx `E.catch` resetPromised
     | otherwise = do
         mcont <- readIORef continued
-        mstrm <- getStream ctx ftyp streamId
+        mstrm <-
+            if isJust (mcont >>= hcPromised)
+                then return Nothing
+                else getStream ctx ftyp streamId
         bs <- readPayload ctx conf payloadLength
         case mcont of
             Just hc -> continuation hc bs mstrm
@@ -198,7 +201,7 @@ controlOrStream ctx@Context{..} conf ftyp header@FrameHeader{flags, streamId, pa
                             HeadersFrame _ frag <- guardIt $ decodeHeadersFrame header bs
                             if testEndHeader flags
                                 then hpackDiscardHeader frag streamId ctx
-                                else startHeaderBlock ctx streamId (testEndStream flags) frag
+                                else startHeaderBlock ctx streamId (testEndStream flags) Nothing frag
                         | otherwise -> return ()
   where
     resetContinued = writeIORef continued Nothing
@@ -280,8 +283,10 @@ controlOrStream ctx@Context{..} conf ftyp header@FrameHeader{flags, streamId, pa
                         -- CONTINUATION would get it refused as one that
                         -- cannot come here, closing the connection.
                         hpackDiscardHeader blk streamId ctx
-            Nothing ->
-                hpackDiscardHeader blk streamId ctx
+            Nothing
+                | Just sid <- hcPromised hc ->
+                    promised streamId sid blk ctx `E.catch` resetPromised
+                | otherwise -> hpackDiscardHeader blk streamId ctx
 
 -- | Is this a response that is defined to have no content?
 --
@@ -549,7 +554,7 @@ control _ _ _ _ =
 
 -- Called in client only
 push :: FrameHeader -> ByteString -> Context -> IO ()
-push header@FrameHeader{streamId} bs ctx = do
+push header@FrameHeader{flags, streamId} bs ctx = do
     PushPromiseFrame sid frag <- guardIt $ decodePushPromiseFrame header bs
     unless (isServerInitiated sid) $
         E.throwIO $
@@ -557,7 +562,15 @@ push header@FrameHeader{streamId} bs ctx = do
                 ProtocolError
                 streamId
                 "push promise must specify an even stream identifier"
-    when (frag == "") $
+    if testEndHeader flags
+        then promised streamId sid frag ctx
+        else startHeaderBlock ctx streamId False (Just sid) frag
+
+-- | The whole field block of a PUSH_PROMISE on the first stream, which
+--   promises the second.
+promised :: StreamId -> StreamId -> HeaderBlockFragment -> Context -> IO ()
+promised streamId sid blk ctx = do
+    when (blk == "") $
         E.throwIO $
             ConnectionErrorIsSent
                 ProtocolError
@@ -565,7 +578,7 @@ push header@FrameHeader{streamId} bs ctx = do
                 "wrong header fragment for push promise"
     -- A malformed promised request is an error on the promised stream,
     -- which 'resetPromised' resets.
-    (_, vt) <- hpackDecodePromise frag streamId ctx `E.catch` onPromised sid
+    (_, vt) <- hpackDecodePromise blk streamId ctx `E.catch` onPromised sid
     let ClientInfo{..} = toClientInfo $ roleInfo ctx
     when
         ( getFieldValue tokenAuthority vt == Just (UTF8.fromString authority)
@@ -653,7 +666,7 @@ stream FrameHeaders header@FrameHeader{flags, streamId} bs ctx s@(Open hcl JustO
                     tbl <- hpackDecodeHeader frag streamId ctx
                     onResponseHeaders ctx streamId hcl endOfStream tbl
                 else do
-                    startHeaderBlock ctx streamId endOfStream frag
+                    startHeaderBlock ctx streamId endOfStream Nothing frag
                     return s
 
 -- Transition (stream2)
@@ -666,7 +679,7 @@ stream FrameHeaders header@FrameHeader{flags, streamId} bs ctx s@(Open _ (Body q
             if testEndHeader flags
                 then onTrailers ctx strm streamId frag q mcl bodyLength tlr
                 else do
-                    startHeaderBlock ctx streamId endOfStream frag
+                    startHeaderBlock ctx streamId endOfStream Nothing frag
                     return s
         else
             E.throwIO $
@@ -1043,15 +1056,18 @@ startHeaderBlock
     -> StreamId
     -> Bool
     -- ^ END_STREAM, from the HEADERS frame
+    -> Maybe StreamId
+    -- ^ The promised stream, for PUSH_PROMISE
     -> HeaderBlockFragment
-    -- ^ The fragment in the HEADERS frame
+    -- ^ The fragment in the first frame
     -> IO ()
-startHeaderBlock Context{continued} streamId endOfStream frag =
+startHeaderBlock Context{continued} streamId endOfStream mpromised frag =
     writeIORef continued . Just $
         HeaderContinuation
             { hcStreamId = streamId
             , hcBlock = newPartialHeaderBlock frag
             , hcEndOfStream = endOfStream
+            , hcPromised = mpromised
             }
 
 newPartialHeaderBlock :: HeaderBlockFragment -> PartialHeaderBlock

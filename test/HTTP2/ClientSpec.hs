@@ -131,6 +131,19 @@ spec = do
                         sendRequest (requestNoBody methodGet "/" []) $ return . responseStatus
                 timeout 2000000 (runClientTo p request) `shouldThrow` protocolError
 
+        it "accepts PUSH_PROMISE and CONTINUATION" $ do
+            -- PUSH_PROMISE for stream 2 with no fragment at all, two
+            -- CONTINUATIONs, and the response, on stream 1.
+            let frames =
+                    "\0\0\4\5\0\0\0\0\1\0\0\0\2"
+                        <> "\0\0\3\9\0\0\0\0\1\x82\x86\x84"
+                        <> "\0\0\xb\9\4\0\0\0\1\x41\9localhost"
+                        <> answerFrame 1 "\x88"
+            withServerAnswering frames $ \p -> do
+                let request sendRequest _aux =
+                        sendRequest (requestNoBody methodGet "/x" []) $ return . responseStatus
+                timeout 2000000 (runClientTo p request) `shouldReturn` Just (Just ok200)
+
         it "gives up a request waiting for the response" $
             withServer (runServer givingUpServer) $ do
                 threadDelay 10000
