@@ -398,10 +398,9 @@ data Config = Config
     -- ^ This is used only by frameSender.
     -- This MUST be freed after frameSender is terminated.
     , confBufferSize :: BufferSize
-    -- ^ The size of the write buffer.
-    --   We assume that the read buffer is the same size.
-    --   So, this value is announced via SETTINGS_MAX_FRAME_SIZE
-    --   to the peer.
+    -- ^ The size of the write buffer.  The DATA and HEADERS frames we
+    --   send are no larger than this, whatever the peer allows.  What is
+    --   announced via SETTINGS_MAX_FRAME_SIZE is @maxFrameSize@.
     , confSendAll :: ByteString -> IO ()
     -- ^ Not used when 'confSendAllWith' is 'Just'.  When replacing it in
     --   a config which has one, e.g. from 'allocSimpleConfig', set
