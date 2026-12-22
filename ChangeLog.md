@@ -18,6 +18,8 @@
   [#285](https://github.com/kazu-yamamoto/http2/pull/285)
 * Split and reassemble PUSH_PROMISE larger than a frame
   [#286](https://github.com/kazu-yamamoto/http2/pull/286)
+* Signal the smallest dynamic table size limit and the final one
+  [#287](https://github.com/kazu-yamamoto/http2/pull/287)
 
 ## 5.5.0
 
