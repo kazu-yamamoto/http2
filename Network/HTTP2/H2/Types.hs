@@ -187,7 +187,7 @@ data Stream = Stream
     -- ^ Server only: the handler has returned, and nobody will read the
     --   rest of the request body.  It is taken in and thrown away, both
     --   windows given back as it comes, until the peer ends it.
-    , streamGiveUp :: IORef (STM ())
+    , streamGiveUp :: TVar (STM ())
     -- ^ Client only: what the request gives up on ('outObjGiveUp').
     }
 

@@ -199,11 +199,10 @@ doneWithOpenStream ctx strm = do
 
 getResponse :: Stream -> IO Response
 getResponse strm = do
-    giveUp <- readIORef $ streamGiveUp strm
     mRsp <-
         atomically $
             takeTMVar (streamInput strm)
-                `orElse` (giveUp >> throwSTM RequestGivenUp)
+                `orElse` (join (readTVar $ streamGiveUp strm) >> throwSTM RequestGivenUp)
     case mRsp of
         Left err -> E.throwIO err
         Right rsp -> return $ Response rsp
@@ -339,6 +338,7 @@ makeStream ctx@Context{..} scheme auth (Request req) = do
     case mstrm0 of
         Just strm0 -> do
             deleteEvenCache evenStreamTable method path
+            atomically $ writeTVar (streamGiveUp strm0) $ outObjGiveUp req
             return (strm0, Nothing)
         Nothing -> do
             -- Arch/Sender is originally implemented for servers where
@@ -360,7 +360,7 @@ makeStream ctx@Context{..} scheme auth (Request req) = do
             -- FLOW CONTROL: SETTINGS_MAX_CONCURRENT_STREAMS: send: respecting peer's limit
             (_sid, newstrm) <- openOddStreamWaitWith ctx $ outObjGiveUp req
             writeIORef (streamRequestMethod newstrm) $ Just method
-            writeIORef (streamGiveUp newstrm) $ outObjGiveUp req
+            atomically $ writeTVar (streamGiveUp newstrm) $ outObjGiveUp req
             return (newstrm, Just req')
 
 sendRequest :: Config -> Context -> Stream -> OutObj -> Bool -> IO ()
