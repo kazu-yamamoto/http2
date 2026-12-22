@@ -16,6 +16,8 @@
   [#284](https://github.com/kazu-yamamoto/http2/pull/284)
 * Apply the peer's SETTINGS and open streams atomically
   [#285](https://github.com/kazu-yamamoto/http2/pull/285)
+* Split and reassemble PUSH_PROMISE larger than a frame
+  [#286](https://github.com/kazu-yamamoto/http2/pull/286)
 
 ## 5.5.0
 
