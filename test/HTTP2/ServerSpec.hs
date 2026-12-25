@@ -88,6 +88,26 @@ spec = do
                                     C.responseStatus rsp `shouldBe` Just ok200
                 r `shouldBe` Just ()
 
+        describe "with a field block of several frames" $ do
+            let lim n = defaultServerConfig{settings = (settings defaultServerConfig){maxHeaderListSize = n}}
+                asked sconf n = withServer (runServerWith sconf) $ do
+                    threadDelay 10000
+                    timeout 5000000 $ requestsWithHeader n
+                tooBig = connectionError "Header is too big"
+            it "takes what is advertised by default" $
+                asked defaultServerConfig 65000 `shouldReturn` Just (Just ok200, Just ok200)
+            it "closes the connection on a larger one" $
+                asked defaultServerConfig 70000 `shouldThrow` tooBig
+            it "takes a larger one if the limit is raised" $
+                asked (lim $ Just 110000) 100000 `shouldReturn` Just (Just ok200, Just ok200)
+            it "still has a limit if it is raised" $
+                asked (lim $ Just 110000) 120000 `shouldThrow` tooBig
+            it "has the default limit with Nothing" $ do
+                asked (lim Nothing) 65000 `shouldReturn` Just (Just ok200, Just ok200)
+                asked (lim Nothing) 70000 `shouldThrow` tooBig
+            it "resets only the stream over a smaller limit" $
+                asked (lim $ Just 20000) 40000 `shouldReturn` Just (Nothing, Just ok200)
+
         it "handles normal cases" $
             withServer runServer $ do
                 threadDelay 10000
@@ -1100,6 +1120,27 @@ runServerWithConfig modify set = runTCPServerWithSettings set (Just host) port r
             (allocSimpleConfig s 32768)
             freeSimpleConfig
             (\conf -> run defaultServerConfig (modify conf) server)
+
+-- | Like 'runServer', with this config of the server.
+runServerWith :: ServerConfig -> ServerSettings -> IO ()
+runServerWith sconf set = runTCPServerWithSettings set (Just host) port $ \s ->
+    E.bracket (allocSimpleConfig s 32768) freeSimpleConfig $ \conf ->
+        run sconf conf server
+
+-- | The statuses of a request with a header of this size, 'Nothing' if its
+-- stream is reset, and of one without it on the same connection.
+requestsWithHeader :: Int -> IO (Maybe Status, Maybe Status)
+requestsWithHeader n = runTCPClient host port $ \s ->
+    E.bracket (allocSimpleConfig s 32768) freeSimpleConfig $ \conf ->
+        C.run C.defaultClientConfig{C.authority = host} conf $ \sendRequest _ -> do
+            let get hdr =
+                    sendRequest (C.requestNoBody methodGet "/" hdr) $
+                        return . C.responseStatus
+                reset C.StreamErrorIsReceived{} = Just ()
+                reset _ = Nothing
+            st1 <- E.handleJust reset (\_ -> return Nothing) $ get [("x-large", B.replicate n 97)]
+            st2 <- get []
+            return (st1, st2)
 
 -- | A config whose reads the library cannot give up on.
 noReadNWith :: Config -> Config

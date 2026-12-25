@@ -289,7 +289,7 @@ newContext roleInfo Config{..} watchdog cacheSiz connRxWS mySettings mdone = do
     -- once decoded (CVE-2026-49975).  Our own advertised limit is enforced
     -- when one is set, and a default is used otherwise.
     setHeaderListSizeLimit
-        (Just (fromMaybe defaultHeaderListSizeLimit (maxHeaderListSize mySettings)))
+        (Just (headerListSizeLimit mySettings))
         decodeDynamicTable
     txFlow          <- newTVarIO (newTxFlow $ fromIntegral defaultWindowSize) -- 64K
     -- Only WINDOW_UPDATE changes the window of 65535 a connection starts

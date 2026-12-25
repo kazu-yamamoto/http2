@@ -26,6 +26,9 @@ data Settings = Settings
     --   length of each field's name plus its value plus 32) exceeds it
     --   resets the stream. With 'Nothing', nothing is advertised but a
     --   limit of 64 KiB is enforced all the same (CVE-2026-49975).
+    --   A field block larger than this and 50 KiB before decoding, or one
+    --   of more than 10 frames, closes the connection.  A peer can make us
+    --   hold this much for each concurrent stream: mind that in raising it.
     , pingRateLimit :: Int
     -- ^ Maximum number of pings allowed per second (CVE-2019-9512)
     , emptyFrameRateLimit :: Int
@@ -76,6 +79,10 @@ defaultSettings =
 --   'maxHeaderListSize' is 'Nothing'.
 defaultHeaderListSizeLimit :: Int
 defaultHeaderListSizeLimit = 64 * 1024
+
+-- | The limit enforced on the decoded size of a field block.
+headerListSizeLimit :: Settings -> Int
+headerListSizeLimit = fromMaybe defaultHeaderListSizeLimit . maxHeaderListSize
 
 ----------------------------------------------------------------
 
