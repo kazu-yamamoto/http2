@@ -23,6 +23,7 @@ import Network.HTTP2.H2.Queue
 import Network.HTTP2.H2.Settings
 import Network.HTTP2.H2.Stream
 import Network.HTTP2.H2.StreamTable
+import Network.HTTP2.H2.TokenBucket
 import Network.HTTP2.H2.Types
 import Network.HTTP2.H2.Watchdog
 
@@ -183,7 +184,7 @@ data Context = Context
     , pingRate           :: Rate
     , settingsRate       :: Rate
     , emptyFrameRate     :: Rate
-    , rstRate            :: Rate
+    , rstBucket          :: TokenBucket
     , mySockAddr         :: SockAddr
     , peerSockAddr       :: SockAddr
     , threadManager      :: T.ThreadManager
@@ -298,7 +299,7 @@ newContext roleInfo Config{..} watchdog cacheSiz connRxWS mySettings mdone = do
     pingRate        <- newRate
     settingsRate    <- newRate
     emptyFrameRate  <- newRate
-    rstRate         <- newRate
+    rstBucket       <- newTokenBucket $ rstBucketSize mySettings
     let mySockAddr   = confMySockAddr
     let peerSockAddr = confPeerSockAddr
     threadManager   <- T.newThreadManager

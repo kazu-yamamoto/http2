@@ -71,6 +71,7 @@ module Network.HTTP2.Client (
     settingsRateLimit,
     emptyFrameRateLimit,
     rstRateLimit,
+    rstBurstLimit,
 
     -- * Common configuration
     Config,

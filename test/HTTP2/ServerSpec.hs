@@ -249,7 +249,7 @@ spec = do
                 runDripClient `shouldReturn` dripChunks
 
         it "limits the resets a peer can make us send (MadeYouReset)" $
-            withServer runServer $ do
+            withServer (runServerWith $ resetLimits 4 4) $ do
                 threadDelay 10000
                 -- Not through the client library: it would take the
                 -- server's first RST_STREAM, on a stream it never opened
@@ -1093,7 +1093,7 @@ spec = do
                 threadDelay 10000
                 timeout 10000000 uploadIO `shouldReturn` Just 100000
 
-        it "prevents attacks" $
+        it "prevents attacks" $ do
             withServer runServer $ do
                 threadDelay 10000
                 runAttack rapidSettings `shouldThrow` connectionError "too many settings"
@@ -1103,7 +1103,25 @@ spec = do
                 runAttack rapidEmptyBlock
                     `shouldThrow` connectionError "too many empty headers"
                 runAttack rapidEmptyData `shouldThrow` connectionError "too many empty data"
+            withServer (runServerWith $ resetLimits 4 4) $ do
+                threadDelay 10000
                 runAttack rapidRst `shouldThrow` connectionError "too many rst_stream"
+
+        describe "with streams reset by the client" $ do
+            let resetting sconf ns = withServer (runServerWith sconf) $ do
+                    threadDelay 10000
+                    timeout 10000000 $ resetStreams ns
+                answered = Just "HEADERS"
+                refused = Just "too many rst_stream"
+            it "allows all concurrent streams to be cancelled at once" $
+                resetting defaultServerConfig [64] `shouldReturn` answered
+            it "closes the connection if that goes on" $
+                resetting defaultServerConfig [64, 64, 64] `shouldReturn` refused
+            it "gives resets back as time goes by" $ do
+                resetting (resetLimits 10 10) [10, 0, 10] `shouldReturn` answered
+                resetting (resetLimits 10 10) [10, 10] `shouldReturn` refused
+            it "allows as many at once as rstRateLimit if that is larger" $
+                resetting (resetLimits 1000 100) [64, 64, 64] `shouldReturn` answered
 
 ignoreHTTP2Error :: C.HTTP2Error -> IO ()
 ignoreHTTP2Error _ = pure ()
@@ -1126,6 +1144,53 @@ runServerWith :: ServerConfig -> ServerSettings -> IO ()
 runServerWith sconf set = runTCPServerWithSettings set (Just host) port $ \s ->
     E.bracket (allocSimpleConfig s 32768) freeSimpleConfig $ \conf ->
         run sconf conf server
+
+-- | A config with this 'rstRateLimit' and 'rstBurstLimit'.
+resetLimits :: Int -> Int -> ServerConfig
+resetLimits rate burst =
+    defaultServerConfig
+        { settings =
+            (settings defaultServerConfig)
+                { rstRateLimit = rate
+                , rstBurstLimit = burst
+                }
+        }
+
+-- | Opening this many streams and resetting them, for each number; 0 is to
+-- wait for 1.5 seconds.  What a request after that is answered with: HEADERS
+-- or the message of a GOAWAY.
+resetStreams :: [Int] -> IO ByteString
+resetStreams ns = runTCPClient host port $ \s -> do
+    sendAll s $
+        connectionPreface <> encodeFrame (EncodeInfo defaultFlags 0 Nothing) (SettingsFrame [])
+    let go sid [] = sendAll s (headersFrame sid True) >> return sid
+        go sid (0 : xs) = threadDelay 1500000 >> go sid xs
+        go sid (n : xs) = do
+            let sids = take n [sid, sid + 2 ..]
+            sendAll s $ B.concat $ map open sids ++ map reset sids
+            go (sid + 2 * n) xs
+    lastSid <- go 1 ns
+    answer s lastSid
+  where
+    -- No END_STREAM: the stream stays open, waiting for the body.
+    open sid =
+        encodeFrame (EncodeInfo (setEndHeader defaultFlags) sid Nothing) $
+            HeadersFrame Nothing $
+                hpackEncode
+                    [ (":scheme", "http")
+                    , (":authority", "127.0.0.1")
+                    , (":path", "/echo")
+                    , (":method", "POST")
+                    ]
+    reset sid = encodeFrame (EncodeInfo defaultFlags sid Nothing) $ RSTStreamFrame Cancel
+    answer s sid = do
+        mf <- recvFrame s
+        case mf of
+            Nothing -> return "closed"
+            Just (FrameHeaders, fh, _) | streamId fh == sid -> return "HEADERS"
+            Just (FrameGoAway, fh, p)
+                | Right (GoAwayFrame _ _ msg) <- decodeGoAwayFrame fh p -> return msg
+            Just _ -> answer s sid
 
 -- | The statuses of a request with a header of this size, 'Nothing' if its
 -- stream is reset, and of one without it on the same connection.

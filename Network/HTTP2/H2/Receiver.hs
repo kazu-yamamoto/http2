@@ -42,6 +42,7 @@ import Network.HTTP2.H2.Queue
 import Network.HTTP2.H2.Settings
 import Network.HTTP2.H2.Stream
 import Network.HTTP2.H2.StreamTable
+import Network.HTTP2.H2.TokenBucket
 import Network.HTTP2.H2.Types
 import Network.HTTP2.H2.Watchdog
 import Network.HTTP2.H2.Window
@@ -56,6 +57,11 @@ continuationLimit = 10
 -- than 50K, for a smaller limit to reset only the stream.
 headerFragmentLimit :: Settings -> Int
 headerFragmentLimit = max 51200 . headerListSizeLimit
+
+-- | Counting a reset stream: whether that is still within the limits.
+mayReset :: Context -> IO Bool
+mayReset Context{rstBucket, mySettings} =
+    takeToken rstBucket (rstBucketSize mySettings) (rstRateLimit mySettings)
 
 ----------------------------------------------------------------
 
@@ -237,8 +243,8 @@ controlOrStream ctx@Context{..} conf ftyp header@FrameHeader{flags, streamId, pa
             -- REFUSED_STREAM is left out: it launches nothing, and it is the
             -- answer section 8.7 means a peer to be able to retry.
             when (err /= RefusedStream) $ do
-                rate <- getRate rstRate
-                when (rate > rstRateLimit mySettings) $
+                ok <- mayReset ctx
+                unless ok $
                     E.throwIO $
                         ConnectionErrorIsSent EnhanceYourCalm sid "too many stream errors"
             resetContinued
@@ -800,8 +806,8 @@ stream FrameWindowUpdate header bs _ s strm = do
 -- Transition (stream6)
 stream FrameRSTStream header@FrameHeader{streamId} bs ctx s strm = do
     -- Rapid Rest: CVE-2023-44487
-    rate <- getRate $ rstRate ctx
-    when (rate > rstRateLimit (mySettings ctx)) $
+    ok <- mayReset ctx
+    unless ok $
         E.throwIO $
             ConnectionErrorIsSent EnhanceYourCalm streamId "too many rst_stream"
     RSTStreamFrame err <- guardIt $ decodeRSTStreamFrame header bs
