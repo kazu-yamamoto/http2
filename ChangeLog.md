@@ -1,5 +1,10 @@
 # ChangeLog for http2
 
+## 5.5.2
+
+* Take field blocks as large as maxHeaderListSize
+  [#295](https://github.com/kazu-yamamoto/http2/pull/295)
+
 ## 5.5.1
 
 * Take time-manager 0.5.3 and network-run 0.9.0 from Hackage
