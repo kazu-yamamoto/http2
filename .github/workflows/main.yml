@@ -101,6 +101,12 @@ jobs:
         key: ${{ steps.params.outputs.cache }}
         restore-keys: ${{ steps.params.outputs.prefix }}
 
+    # GHC 9.2 compares timestamps.  The cache may have been built after this
+    # checkout, from older sources, which would then be tested instead.
+    - name: Make the sources newer than the cache
+      shell: bash
+      run: git ls-files -z '*.hs' | xargs -0 touch
+
     - name: Update the Hackage index
       run: cabal update
 
