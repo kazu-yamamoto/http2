@@ -36,16 +36,26 @@ data Settings = Settings
     , settingsRateLimit :: Int
     -- ^ Maximum number of settings frames allowed per second (CVE-2019-9515)
     , rstRateLimit :: Int
-    -- ^ Maximum number of streams reset per second, whether by the peer's
-    --   RST_STREAM (CVE-2023-44487) or by ours in answer to a stream error
-    --   the peer caused (CVE-2025-8671)
+    -- ^ Number of streams which may be reset per second for long, whether by
+    --   the peer's RST_STREAM (CVE-2023-44487) or by ours in answer to a
+    --   stream error the peer caused (CVE-2025-8671).  More of them may be
+    --   reset at once: see 'rstBurstLimit'.
+    , rstBurstLimit :: Int
+    -- ^ Number of streams which may be reset at once.  Each reset takes one
+    --   from it, and 'rstRateLimit' are given back per second; with none
+    --   left, the connection is closed.  A peer may cancel all of its
+    --   streams, so it should not be less than 'maxConcurrentStreams'.
+    --   'rstRateLimit' is used if that is larger.  For a strict limit, lower
+    --   both.
+    --
+    --   @since 5.5.2
     }
     deriving (Eq, Show)
 
 -- | The default settings.
 --
 -- >>> baseSettings
--- Settings {headerTableSize = 4096, enablePush = True, maxConcurrentStreams = Nothing, initialWindowSize = 65535, maxFrameSize = 16384, maxHeaderListSize = Nothing, pingRateLimit = 10, emptyFrameRateLimit = 4, settingsRateLimit = 4, rstRateLimit = 4}
+-- Settings {headerTableSize = 4096, enablePush = True, maxConcurrentStreams = Nothing, initialWindowSize = 65535, maxFrameSize = 16384, maxHeaderListSize = Nothing, pingRateLimit = 10, emptyFrameRateLimit = 4, settingsRateLimit = 4, rstRateLimit = 33, rstBurstLimit = 100}
 baseSettings :: Settings
 baseSettings =
     Settings
@@ -58,13 +68,14 @@ baseSettings =
         , pingRateLimit = 10
         , emptyFrameRateLimit = 4
         , settingsRateLimit = 4
-        , rstRateLimit = 4
+        , rstRateLimit = 33
+        , rstBurstLimit = 100
         }
 
 -- | The default settings.
 --
 -- >>> defaultSettings
--- Settings {headerTableSize = 4096, enablePush = True, maxConcurrentStreams = Just 64, initialWindowSize = 262144, maxFrameSize = 16384, maxHeaderListSize = Just 65536, pingRateLimit = 10, emptyFrameRateLimit = 4, settingsRateLimit = 4, rstRateLimit = 4}
+-- Settings {headerTableSize = 4096, enablePush = True, maxConcurrentStreams = Just 64, initialWindowSize = 262144, maxFrameSize = 16384, maxHeaderListSize = Just 65536, pingRateLimit = 10, emptyFrameRateLimit = 4, settingsRateLimit = 4, rstRateLimit = 33, rstBurstLimit = 100}
 defaultSettings :: Settings
 defaultSettings =
     baseSettings
@@ -84,12 +95,16 @@ defaultHeaderListSizeLimit = 64 * 1024
 headerListSizeLimit :: Settings -> Int
 headerListSizeLimit = fromMaybe defaultHeaderListSizeLimit . maxHeaderListSize
 
+-- | The size of the bucket for resets.
+rstBucketSize :: Settings -> Int
+rstBucketSize set = max (rstBurstLimit set) (rstRateLimit set)
+
 ----------------------------------------------------------------
 
 -- | Updating settings.
 --
 -- >>> fromSettingsList defaultSettings [(SettingsEnablePush,0),(SettingsMaxHeaderListSize,200)]
--- Settings {headerTableSize = 4096, enablePush = False, maxConcurrentStreams = Just 64, initialWindowSize = 262144, maxFrameSize = 16384, maxHeaderListSize = Just 200, pingRateLimit = 10, emptyFrameRateLimit = 4, settingsRateLimit = 4, rstRateLimit = 4}
+-- Settings {headerTableSize = 4096, enablePush = False, maxConcurrentStreams = Just 64, initialWindowSize = 262144, maxFrameSize = 16384, maxHeaderListSize = Just 200, pingRateLimit = 10, emptyFrameRateLimit = 4, settingsRateLimit = 4, rstRateLimit = 33, rstBurstLimit = 100}
 {- FOURMOLU_DISABLE -}
 fromSettingsList :: Settings -> SettingsList -> Settings
 fromSettingsList settings kvs = foldl' update settings kvs

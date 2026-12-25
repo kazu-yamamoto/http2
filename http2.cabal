@@ -1,6 +1,6 @@
 cabal-version:      2.0
 name:               http2
-version:            5.5.1
+version:            5.5.2
 license:            BSD3
 license-file:       LICENSE
 maintainer:         Kazu Yamamoto <kazu@iij.ad.jp>
@@ -97,6 +97,7 @@ library
         Network.HTTP2.H2.Stream
         Network.HTTP2.H2.StreamTable
         Network.HTTP2.H2.Sync
+        Network.HTTP2.H2.TokenBucket
         Network.HTTP2.H2.Types
         Network.HTTP2.H2.Watchdog
         Network.HTTP2.H2.Window
