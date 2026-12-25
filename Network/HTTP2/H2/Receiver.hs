@@ -51,8 +51,11 @@ import Network.HTTP2.H2.Window
 continuationLimit :: Int
 continuationLimit = 10
 
-headerFragmentLimit :: Int
-headerFragmentLimit = 51200 -- 50K
+-- | The limit on the size of a field block before decoding: what we take
+-- once decoded, or a block within it would close the connection.  Not less
+-- than 50K, for a smaller limit to reset only the stream.
+headerFragmentLimit :: Settings -> Int
+headerFragmentLimit = max 51200 . headerListSizeLimit
 
 ----------------------------------------------------------------
 
@@ -255,7 +258,7 @@ controlOrStream ctx@Context{..} conf ftyp header@FrameHeader{flags, streamId, pa
                 E.throwIO $
                     ConnectionErrorIsSent EnhanceYourCalm streamId "too many empty continuation"
         | otherwise = do
-            phb' <- addFragment streamId frag (hcBlock hc)
+            phb' <- addFragment (headerFragmentLimit mySettings) streamId frag (hcBlock hc)
             if testEndHeader flags
                 then completeBlock hc (completeHeaderBlock phb') mstrm
                 else writeIORef continued $ Just hc{hcBlock = phb'}
@@ -1069,13 +1072,15 @@ newPartialHeaderBlock frag =
         }
 
 addFragment
-    :: StreamId
+    :: Int
+    -- ^ The limit on the total size
+    -> StreamId
     -- ^ Used for error messages only
     -> HeaderBlockFragment
     -> PartialHeaderBlock
     -> IO PartialHeaderBlock
-addFragment streamId frag phb = do
-    when (phbTotalSize phb' > headerFragmentLimit) $
+addFragment limit streamId frag phb = do
+    when (phbTotalSize phb' > limit) $
         E.throwIO $
             ConnectionErrorIsSent EnhanceYourCalm streamId "Header is too big"
     when (phbNumFrames phb' > continuationLimit) $
