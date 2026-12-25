@@ -4,6 +4,8 @@
 
 * Take field blocks as large as maxHeaderListSize
   [#295](https://github.com/kazu-yamamoto/http2/pull/295)
+* Limit bursts and lasting rates of stream resets separately
+  [#296](https://github.com/kazu-yamamoto/http2/pull/296)
 
 ## 5.5.1
 
