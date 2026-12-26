@@ -25,7 +25,6 @@ import Data.IORef
 import Data.Void
 import GHC.IO.Exception (
     IOErrorType (ResourceVanished),
-    IOException (ioe_errno),
  )
 import Network.Control
 import Network.HTTP.Semantics
@@ -988,16 +987,9 @@ closureServer conf ctx se
     | Just (_ :: HTTP2Error) <- E.fromException se = E.throwIO se
     -- Nothing can be sent once the peer has reset the connection.
     | Just ioe <- E.fromException se
-    , isReset ioe =
+    , ioeGetErrorType ioe == ResourceVanished =
         E.throwIO ConnectionIsReset
     | otherwise = E.throwIO $ BadThingHappen se
-
--- | A reset is 'ResourceVanished'.  On Windows, sending on after the peer
---   has closed gives WSAECONNABORTED (10053), which is 'OtherError', where
---   POSIX gives EPIPE.
-isReset :: E.IOException -> Bool
-isReset ioe =
-    ioeGetErrorType ioe == ResourceVanished || ioe_errno ioe == Just 10053
 
 -- | Sending GOAWAY with the peer's last stream, as a last word.
 sendGoaway :: Config -> Context -> ErrorCode -> ByteString -> IO ()
