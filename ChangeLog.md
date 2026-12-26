@@ -1,5 +1,10 @@
 # ChangeLog for http2
 
+## 5.5.3
+
+* Require network 4.0 on Windows
+  [#297](https://github.com/kazu-yamamoto/http2/pull/297)
+
 ## 5.5.2
 
 * Take field blocks as large as maxHeaderListSize
