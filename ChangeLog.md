@@ -1,5 +1,10 @@
 # ChangeLog for http2
 
+## 5.5.4
+
+* Require network 4.0.1 on Windows
+  [#298](https://github.com/kazu-yamamoto/http2/pull/298)
+
 ## 5.5.3
 
 * Require network 4.0 on Windows
