@@ -992,13 +992,12 @@ closureServer conf ctx se
         E.throwIO ConnectionIsReset
     | otherwise = E.throwIO $ BadThingHappen se
 
--- | A reset is 'ResourceVanished', except on Windows: there network
---   reports every error as another, WSAECONNRESET and WSAECONNABORTED
---   among them, and keeps the Winsock code in 'ioe_errno'.
+-- | A reset is 'ResourceVanished'.  On Windows, sending on after the peer
+--   has closed gives WSAECONNABORTED (10053), which is 'OtherError', where
+--   POSIX gives EPIPE.
 isReset :: E.IOException -> Bool
 isReset ioe =
-    ioeGetErrorType ioe == ResourceVanished
-        || ioe_errno ioe `elem` [Just 10053, Just 10054]
+    ioeGetErrorType ioe == ResourceVanished || ioe_errno ioe == Just 10053
 
 -- | Sending GOAWAY with the peer's last stream, as a last word.
 sendGoaway :: Config -> Context -> ErrorCode -> ByteString -> IO ()

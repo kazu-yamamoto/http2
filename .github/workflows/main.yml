@@ -34,6 +34,10 @@ jobs:
           - { os: macOS-latest, ghc: '9.6'  }
           - { os: macOS-latest, ghc: '9.8'  }
           - { os: macOS-latest, ghc: '9.10' }
+        # network 4.0, which Windows needs, takes GHC 9.12.5 or later in 9.12,
+        # or 9.14.2 or later.
+        include:
+          - { os: windows-latest, ghc: '9.12.5' }
 
     env:
       cache-name: cabal-ghc
