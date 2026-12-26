@@ -126,6 +126,9 @@ library
         time-manager >=0.5.3 && <0.6,
         utf8-string >=1.0 && <1.1
 
+    if os(windows)
+        build-depends: network >=4.0
+
 executable h2c-client
     main-is:            h2c-client.hs
     hs-source-dirs:     util
@@ -152,7 +155,7 @@ executable h2c-client
     else
         buildable: False
 
-    if os(windows) && (impl(ghc >= 9.12.5 && < 9.14) || impl(ghc >= 9.14.2))
+    if os(windows)
         ghc-options: -with-rtsopts=--io-manager=native
 
 executable h2c-server
@@ -181,7 +184,7 @@ executable h2c-server
     else
         buildable: False
 
-    if os(windows) && (impl(ghc >= 9.12.5 && < 9.14) || impl(ghc >= 9.14.2))
+    if os(windows)
         ghc-options: -with-rtsopts=--io-manager=native
 
 executable hpack-encode
@@ -334,7 +337,7 @@ test-suite spec
         time-manager >=0.5 && <0.6,
         typed-process
 
-    if os(windows) && (impl(ghc >= 9.12.5 && < 9.14) || impl(ghc >= 9.14.2))
+    if os(windows)
         ghc-options: -with-rtsopts=--io-manager=native
 
 test-suite spec2
@@ -361,7 +364,7 @@ test-suite spec2
     else
         buildable: False
 
-    if os(windows) && (impl(ghc >= 9.12.5 && < 9.14) || impl(ghc >= 9.14.2))
+    if os(windows)
         ghc-options: -with-rtsopts=--io-manager=native
 
 test-suite hpack

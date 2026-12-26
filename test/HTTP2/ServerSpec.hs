@@ -1,5 +1,4 @@
 {-# LANGUAGE BangPatterns #-}
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RankNTypes #-}
@@ -882,18 +881,9 @@ spec = do
             -- Each refusal is queued for a sender that cannot send, and the
             -- server read on regardless: the queue grew without bound.  Now
             -- it stops reading, and the peer's sending blocks.
-#if defined(mingw32_HOST_OS)
-            -- The flood is given up on with System.Timeout, which cannot
-            -- cut a send short on Windows: the call is a safe foreign one
-            -- and no asynchronous exception reaches it.  Giving up on a
-            -- send is not something network offers, so this waits for
-            -- ever there.
-            pendingWith "a send cannot be given up on here"
-#else
             withServer runServerMaxConc1 $ do
                 threadDelay 10000
                 unreadFlood `shouldReturn` Nothing
-#endif
 
         it "tells the handler of a body that does not add up to its content-length" $
             -- RFC 9113, section 8.1.1: malformed.  The handler used to read
@@ -3417,15 +3407,13 @@ hpackEncode kvs = foldr cat "" kvs
             <> v
             <> b
 
--- | Running a test server for the duration of the action, then telling it
---   to stop.  'killThread' is no good here: it does not reach a thread
---   blocked in @accept@ on Windows, where the call is a safe foreign one,
---   so the whole suite used to hang on the first of these.
 -- | Closing gracefully, as an HTTP/2 server should: a reset for what
 --   the peer sends after GOAWAY can wipe GOAWAY out.
 gracefulSettings :: ServerSettings
 gracefulSettings = defaultServerSettings{settingsClose = \s -> unsafeGracefulClose s 5000}
 
+-- | Running a test server for the duration of the action, then telling it
+--   to stop.
 withServer :: (ServerSettings -> IO ()) -> IO a -> IO a
 withServer runIt action = do
     stopVar <- newEmptyMVar

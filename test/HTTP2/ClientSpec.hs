@@ -414,9 +414,7 @@ listenLocal = do
     return ls
 
 -- | Running a test server for the duration of the action, then telling it
---   to stop.  'killThread' is no good here: it does not reach a thread
---   blocked in @accept@ on Windows, where the call is a safe foreign one,
---   so the whole suite used to hang on the first of these.
+--   to stop.
 withServer :: (ServerSettings -> IO ()) -> IO a -> IO a
 withServer runIt action = do
     stopVar <- newEmptyMVar
