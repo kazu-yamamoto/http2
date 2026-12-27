@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/http2.svg" alt="http2 logo" height="160">
+</p>
+
 ![GitHub Actions status](https://github.com/kazu-yamamoto/http2/workflows/Haskell%20CI/badge.svg)
 
 ## HTTP/2 and HPACK library in Haskell
